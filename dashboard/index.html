@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>내 메이플 스케줄러</title><link rel="stylesheet" href="./style.css"><script defer src="./app.js"></script></head>
+<body><main><header><a href="https://kdw31313-dev.github.io/maple-timer/">← 메이플 사냥 도우미</a><h1>내 메이플 스케줄러</h1></header>
+<section id="setup" hidden><h2>내 계정 연결</h2><p>넥슨에서 메이플스토리용 애플리케이션을 등록하고 API Key를 복사하세요. 키는 내 PC의 서버 메모리에만 보관하며 서버 종료 시 다시 입력합니다.</p><a href="https://openapi.nexon.com/ko/my-application/create-app/" target="_blank" rel="noreferrer">넥슨에서 API 키 발급받기 ↗</a><form id="keyForm" hidden><label>메이플스토리 API 키 <input id="key" type="password" autocomplete="off" required></label><button>연결</button></form><p id="localLink" hidden>개인 PC에서 대시보드를 실행한 뒤 <a href="http://127.0.0.1:8766/">로컬 대시보드 열기</a></p></section>
+<div id="controls" hidden><label>캐릭터 <select id="character"></select></label><button id="refresh">다시 조회</button></div>
+<p role="status" id="status"></p>
+<div id="results" hidden><p id="stamp"></p><div class="grid"><section><h2>일일 퀘스트</h2><ul id="daily"></ul></section><section><h2>주간 보스</h2><p id="count"></p><ul id="boss"></ul></section></div></div>
+<footer>Data based on NEXON Open API</footer></main></body></html>
