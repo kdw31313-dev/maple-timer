@@ -319,6 +319,7 @@ class ScreenCaptureManager {
       window.audioNotifier?.initAudioContext();
       const stream = await navigator.mediaDevices.getDisplayMedia({
         video: {
+          displaySurface: 'monitor',
           width: { ideal: 1920 },
           height: { ideal: 1080 },
           frameRate: { max: 15 }
