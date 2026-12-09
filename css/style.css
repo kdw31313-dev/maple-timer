@@ -279,12 +279,14 @@ body {
   background-color: var(--text-dim);
 }
 
-.status-badge.connected {
+.status-badge.connected,
+.status-badge.live {
   border-color: rgba(46, 213, 115, 0.4);
   background: rgba(46, 213, 115, 0.1);
   color: var(--success);
 }
-.status-badge.connected .status-dot {
+.status-badge.connected .status-dot,
+.status-badge.live .status-dot {
   background-color: var(--success);
   box-shadow: 0 0 10px var(--success);
 }

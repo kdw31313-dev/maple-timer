@@ -49,7 +49,22 @@ class ImageAnalyzer {
       cooldownActive: false,
       missedCount: 0,
       lastType: '',
-      lastConfidence: 0
+      lastConfidence: 0,
+      lastMatch: null,
+      lastDetectedSubtype: '',
+      lastAlertAt: 0,
+      cooldownTrackMatch: null,
+      recentPopupEvidence: [],
+      popupEventActive: false,
+      popupEventStartedAt: 0,
+      popupEventLastEvidenceAt: 0,
+      repeatAlertUntil: 0,
+      repeatAlertCount: 0,
+      repeatAlertType: '',
+      colorIndependentScanIndex: 0,
+      preAlertHistory: [],
+      duplicateFramesSkipped: 0,
+      lastPresentedFrameKey: null
     };
 
     this.janusState = {
@@ -136,6 +151,21 @@ class ImageAnalyzer {
     this.popupState.missedCount = 0;
     this.popupState.lastType = '';
     this.popupState.lastConfidence = 0;
+    this.popupState.lastMatch = null;
+    this.popupState.lastDetectedSubtype = '';
+    this.popupState.lastAlertAt = 0;
+    this.popupState.cooldownTrackMatch = null;
+    this.popupState.recentPopupEvidence = [];
+    this.popupState.popupEventActive = false;
+    this.popupState.popupEventStartedAt = 0;
+    this.popupState.popupEventLastEvidenceAt = 0;
+    this.popupState.repeatAlertUntil = 0;
+    this.popupState.repeatAlertCount = 0;
+    this.popupState.repeatAlertType = '';
+    this.popupState.colorIndependentScanIndex = 0;
+    this.popupState.preAlertHistory = [];
+    this.popupState.duplicateFramesSkipped = 0;
+    this.popupState.lastPresentedFrameKey = null;
 
     this.janusState.isBuffActive = false;
     this.janusState.consecutiveActiveCount = 0;

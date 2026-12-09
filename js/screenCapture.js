@@ -33,6 +33,14 @@ class ScreenCaptureManager {
     this.analysisTick = 0;
     this.backgroundGuardPeers = null;
     this.backgroundGuardStarting = null;
+    this.videoFrameCallbackId = null;
+    this.presentedFrameGeneration = 0;
+    this.latestPresentedFrame = null;
+    this.lastAnalyzedPopupPresentedSeq = null;
+    this.lastAnalyzedPopupFrameBytes = null;
+    this.lastAnalyzedPopupFrameWidth = 0;
+    this.lastAnalyzedPopupFrameHeight = 0;
+    this.popupFrameSequence = 0;
     // 룬 150ms, 거탐 300ms 주기로 검사한다.
 
     // ⚡ 1사분면 무설정 자동 캡처 범위 (% 비율 단위 - 1사분면 최상단 1줄 제외)
@@ -361,6 +369,7 @@ class ScreenCaptureManager {
     this.updateStatusBadge(true);
     this.resizeCanvas();
     this.startBackgroundTimerGuard();
+    this.startVideoFrameTracking();
     this.startLoop();
   }
 
@@ -383,6 +392,7 @@ class ScreenCaptureManager {
 
     this.isStreaming = false;
     this.stopBackgroundTimerGuard();
+    this.stopVideoFrameTracking();
     if (this.loopIntervalId) {
       clearInterval(this.loopIntervalId);
       this.loopIntervalId = null;
@@ -473,6 +483,107 @@ class ScreenCaptureManager {
     peers.receiveChannel?.close();
     peers.sender?.close();
     peers.receiver?.close();
+  }
+
+  startVideoFrameTracking() {
+    this.stopVideoFrameTracking();
+    if (typeof this.videoEl?.requestVideoFrameCallback !== 'function') return;
+    const generation = this.presentedFrameGeneration;
+    let seq = 0;
+    const onVideoFrame = (_now, metadata) => {
+      if (!this.isStreaming || generation !== this.presentedFrameGeneration) return;
+      seq++;
+      this.latestPresentedFrame = {
+        seq,
+        presentedFrames: Number.isFinite(metadata?.presentedFrames) ? metadata.presentedFrames : seq,
+        mediaTime: Number.isFinite(metadata?.mediaTime) ? metadata.mediaTime : null,
+        receivedAt: Date.now()
+      };
+      try {
+        this.videoFrameCallbackId = this.videoEl.requestVideoFrameCallback(onVideoFrame);
+      } catch {
+        this.videoFrameCallbackId = null;
+      }
+    };
+    try {
+      this.videoFrameCallbackId = this.videoEl.requestVideoFrameCallback(onVideoFrame);
+    } catch {
+      this.videoFrameCallbackId = null;
+    }
+  }
+
+  stopVideoFrameTracking() {
+    this.presentedFrameGeneration++;
+    if (this.videoFrameCallbackId !== null) {
+      try { this.videoEl?.cancelVideoFrameCallback?.(this.videoFrameCallbackId); } catch {}
+      this.videoFrameCallbackId = null;
+    }
+    this.latestPresentedFrame = null;
+    this.lastAnalyzedPopupPresentedSeq = null;
+    this.lastAnalyzedPopupFrameBytes = null;
+    this.lastAnalyzedPopupFrameWidth = 0;
+    this.lastAnalyzedPopupFrameHeight = 0;
+    this.popupFrameSequence = 0;
+  }
+
+  isSamePopupFrameBytes(imageData) {
+    const data = imageData?.data;
+    const prev = this.lastAnalyzedPopupFrameBytes;
+    if (!data?.length || !prev || prev.length !== data.length) return false;
+    if (imageData.width !== this.lastAnalyzedPopupFrameWidth
+      || imageData.height !== this.lastAnalyzedPopupFrameHeight) return false;
+    if ((data.byteOffset & 3) === 0 && (data.byteLength & 3) === 0) {
+      const left = new Uint32Array(data.buffer, data.byteOffset, data.byteLength >>> 2);
+      const right = new Uint32Array(prev.buffer, prev.byteOffset, prev.byteLength >>> 2);
+      for (let i = 0; i < left.length; i++) {
+        if (left[i] !== right[i]) return false;
+      }
+      return true;
+    }
+    for (let i = 0; i < data.length; i++) {
+      if (data[i] !== prev[i]) return false;
+    }
+    return true;
+  }
+
+  recordAnalyzedPopupFrame(imageData) {
+    const data = imageData?.data;
+    if (!data?.length) return;
+    if (!this.lastAnalyzedPopupFrameBytes || this.lastAnalyzedPopupFrameBytes.length !== data.length) {
+      this.lastAnalyzedPopupFrameBytes = new Uint8ClampedArray(data.length);
+    }
+    this.lastAnalyzedPopupFrameBytes.set(data);
+    this.lastAnalyzedPopupFrameWidth = imageData.width || 0;
+    this.lastAnalyzedPopupFrameHeight = imageData.height || 0;
+    this.lastAnalyzedPopupPresentedSeq = this.latestPresentedFrame?.seq ?? null;
+  }
+
+  buildPopupFrameMeta(imageData) {
+    const presented = this.latestPresentedFrame;
+    const expectedBytes = (imageData?.width || 0) * (imageData?.height || 0) * 4;
+    const hasFullPixels = Boolean(imageData?.data?.length && expectedBytes > 0 && imageData.data.length >= expectedBytes);
+    const sameBytes = hasFullPixels && this.isSamePopupFrameBytes(imageData);
+    const presentedUnchanged = Boolean(
+      presented && this.lastAnalyzedPopupPresentedSeq === presented.seq
+    );
+    // 포그라운드에서는 rVFC 제시 프레임 번호와 픽셀이 모두 그대로일 때,
+    // 백그라운드/rVFC 미지원에서는 전체 픽셀이 완전히 동일할 때 중복 정지 프레임으로 판단한다.
+    const isDuplicateFrame = presented
+      ? (presentedUnchanged && sameBytes)
+      : sameBytes;
+    if (!isDuplicateFrame) {
+      this.popupFrameSequence++;
+      if (hasFullPixels) this.recordAnalyzedPopupFrame(imageData);
+      else this.lastAnalyzedPopupPresentedSeq = presented?.seq ?? null;
+    }
+    return {
+      frameId: this.popupFrameSequence,
+      isDuplicateFrame,
+      presentedFrames: presented?.presentedFrames ?? null,
+      mediaTime: presented?.mediaTime ?? null,
+      documentHidden: Boolean(document.hidden),
+      capturedAt: Date.now()
+    };
   }
 
   /**
@@ -594,6 +705,9 @@ class ScreenCaptureManager {
     if (this.loopIntervalId) {
       clearInterval(this.loopIntervalId);
     }
+    if (this.videoFrameCallbackId === null && typeof this.videoEl?.requestVideoFrameCallback === 'function') {
+      this.startVideoFrameTracking();
+    }
 
     this.loopIntervalId = setInterval(() => {
       if (!this.isStreaming || !this.videoEl) return;
@@ -662,6 +776,7 @@ class ScreenCaptureManager {
                 this.videoEl, 0, 0, vWidth, vHeight, 0, 0, popupWidth, popupHeight
               );
               const popupImageData = this.popupCtx.getImageData(0, 0, popupWidth, popupHeight);
+              popupImageData.frameMeta = this.buildPopupFrameMeta(popupImageData);
               safelyAnalyze('거짓말 탐지기', () => (
                 window.imageAnalyzer.processPopupStructureFrame(popupImageData)
               ));

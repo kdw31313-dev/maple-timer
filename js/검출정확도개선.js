@@ -16,6 +16,46 @@
   const POPUP_EVENT_CLEAR_MS = 15000;
   const POPUP_EVENT_MAX_MS = 120000;
   const POPUP_STATUS_CLEAR_MISSES = 6;
+  const POPUP_PRE_ALERT_HISTORY_LIMIT = 8;
+
+  const roundMetric = (value, digits = 3) => (
+    Number.isFinite(value) ? Number(value.toFixed(digits)) : null
+  );
+
+  const summarizeColorEvidence = (colors) => {
+    if (!colors || typeof colors !== 'object') return null;
+    const summary = {};
+    for (const key of ['dark', 'bright', 'red', 'cyan', 'blue', 'green', 'pink', 'yellow', 'neutral']) {
+      if (Number.isFinite(colors[key])) summary[key] = roundMetric(colors[key], 4);
+    }
+    return Object.keys(summary).length ? summary : null;
+  };
+
+  const summarizeStructure = (structure) => {
+    if (!structure || typeof structure !== 'object') return null;
+    const summary = {};
+    for (const key of [
+      'kind', 'lowerBandUniformity', 'lowerCountUniformity', 'topToLowerCountRatio',
+      'topSpan', 'meanLowerSpan', 'horizontalWarmRatio', 'horizontalSalientRatio',
+      'horizontalYellowRatio', 'lineClusterCount', 'lineGapUniformity', 'meanLineGap',
+      'totalWarm', 'totalSalient', 'totalYellow', 'tintRatio', 'colorScore', 'combinedScore',
+      'radius', 'edge15', 'edge25', 'blueInteriorRatio', 'purpleInteriorRatio',
+      'edgeRadiusDeviation', 'polarityConsistency', 'structuralStrength'
+    ]) {
+      const value = structure[key];
+      if (typeof value === 'string') summary[key] = value;
+      else if (Number.isFinite(value)) summary[key] = roundMetric(value, 4);
+    }
+    if (Array.isArray(structure.bandCounts)) summary.bandCounts = [...structure.bandCounts];
+    if (Array.isArray(structure.clusterCounts)) summary.clusterCounts = [...structure.clusterCounts];
+    return Object.keys(summary).length ? summary : null;
+  };
+
+  const summarizeBox = (box) => {
+    if (!box || !Number.isFinite(box.x) || !Number.isFinite(box.y)
+      || !Number.isFinite(box.width) || !Number.isFinite(box.height)) return null;
+    return { x: box.x, y: box.y, width: box.width, height: box.height };
+  };
 
   const copyMatch = (match) => ({
     x: match.x,
@@ -28,7 +68,10 @@
     found: Boolean(match.found),
     type: match.type,
     detectedType: match.detectedType,
-    structuralEvidence: match.structuralEvidence,
+    templateEvidence: match.templateEvidence || null,
+    structuralEvidence: match.structuralEvidence || null,
+    titleEvidence: Boolean(match.titleEvidence),
+    colorEvidence: match.colorEvidence ? { ...match.colorEvidence } : null,
     evidenceBox: match.evidenceBox ? { ...match.evidenceBox } : null,
     structure: match.structure ? { ...match.structure } : null,
     confidence: match.confidence,
@@ -524,6 +567,8 @@
     const state = this.popupState;
     const now = Date.now();
     if (!Array.isArray(state.recentPopupEvidence)) state.recentPopupEvidence = [];
+    if (!Array.isArray(state.preAlertHistory)) state.preAlertHistory = [];
+    if (!Number.isFinite(state.duplicateFramesSkipped)) state.duplicateFramesSkipped = 0;
     if (!Number.isFinite(state.lastAlertAt)) state.lastAlertAt = 0;
     if (!Number.isFinite(state.repeatAlertUntil)) state.repeatAlertUntil = 0;
     if (!Number.isFinite(state.repeatAlertCount)) state.repeatAlertCount = 0;
@@ -568,6 +613,23 @@
     if (state.repeatAlertUntil && now > state.repeatAlertUntil) {
       state.repeatAlertUntil = 0;
     }
+    // 정지·중복 제시 프레임은 쿨다운/반복알림 타이머만 진행하고 연속 감지 횟수에는
+    // 누적하지 않아, 저프레임 구간에서 단일 프레임 오탐이 2~3회 연속으로 오인되는 것을 막는다.
+    const frameMeta = imageData.frameMeta;
+    const presentedKey = Number.isFinite(frameMeta?.presentedFrames)
+      ? String(frameMeta.presentedFrames)
+      : null;
+    const duplicatePresentedFrame = Boolean(
+      frameMeta?.isDuplicateFrame === true
+      || (frameMeta?.isDuplicateFrame !== false
+        && presentedKey !== null
+        && state.lastPresentedFrameKey === presentedKey)
+    );
+    if (duplicatePresentedFrame) {
+      state.duplicateFramesSkipped++;
+      return;
+    }
+    if (presentedKey !== null) state.lastPresentedFrameKey = presentedKey;
     // 색상 무관 전 화면 탐색은 대기 중에는 두 프레임마다 한 번만 실행한다.
     // 첫 후보가 보이면 다음 프레임부터 연속 실행해 300ms 뒤 바로 재확인한다.
     // 기존 따뜻한 색 경로와 템플릿 경로는 매 프레임 그대로 검사한다.
@@ -583,15 +645,65 @@
     state.colorIndependentScanIndex++;
     const previousSkipColorIndependent = imageData.skipColorIndependentActivation;
     if (!runColorIndependentScan) imageData.skipColorIndependentActivation = true;
+    let rawMatch;
     let match;
     try {
-      match = this.verifyPopupTemplateMatch(imageData, this.findPopupTemplateMatch(imageData));
+      rawMatch = this.findPopupTemplateMatch(imageData);
+      match = this.verifyPopupTemplateMatch(imageData, rawMatch);
     } finally {
       if (previousSkipColorIndependent === undefined) {
         delete imageData.skipColorIndependentActivation;
       } else {
         imageData.skipColorIndependentActivation = previousSkipColorIndependent;
       }
+    }
+    const historyCapturedAt = Number.isFinite(frameMeta?.capturedAt) ? frameMeta.capturedAt : now;
+    const expectedPixelBytes = (imageData.width || 0) * (imageData.height || 0) * 4;
+    const verifiedBox = match.verified ? summarizeBox(popupEvidenceBox(match)) : null;
+    const templateCandidates = Array.isArray(rawMatch?.templateCandidates)
+      ? rawMatch.templateCandidates
+        .filter((candidate) => Number.isFinite(candidate?.normalizedScore))
+        .map((candidate) => ({
+          type: candidate.type || '',
+          found: Boolean(candidate.found),
+          normalizedScore: roundMetric(candidate.normalizedScore, 4),
+          score: roundMetric(candidate.score, 3)
+        }))
+      : null;
+    state.preAlertHistory.push({
+      capturedAt: historyCapturedAt,
+      frameId: Number.isFinite(frameMeta?.frameId) ? frameMeta.frameId : null,
+      presentedFrames: Number.isFinite(frameMeta?.presentedFrames) ? frameMeta.presentedFrames : null,
+      mediaTime: Number.isFinite(frameMeta?.mediaTime) ? roundMetric(frameMeta.mediaTime, 3) : null,
+      documentHidden: typeof frameMeta?.documentHidden === 'boolean' ? frameMeta.documentHidden : null,
+      width: imageData.width,
+      height: imageData.height,
+      data: expectedPixelBytes > 0 && imageData.data.length === expectedPixelBytes
+        ? new Uint8ClampedArray(imageData.data)
+        : null,
+      verified: Boolean(match.verified),
+      detectedType: match.detectedType || match.type || '',
+      templateEvidence: match.templateEvidence || null,
+      structuralEvidence: match.structuralEvidence || null,
+      score: roundMetric(match.score, 3),
+      normalizedScore: roundMetric(match.normalizedScore, 4),
+      confidence: roundMetric(match.confidence, 4),
+      titleEvidence: Boolean(match.titleEvidence),
+      box: verifiedBox,
+      structure: summarizeStructure(match.structure),
+      colorEvidence: summarizeColorEvidence(match.colorEvidence),
+      topTemplate: rawMatch?.found || Number.isFinite(rawMatch?.normalizedScore)
+        ? {
+          type: rawMatch.type || '',
+          found: Boolean(rawMatch.found),
+          normalizedScore: roundMetric(rawMatch.normalizedScore, 4),
+          score: roundMetric(rawMatch.score, 3)
+        }
+        : null,
+      templateCandidates
+    });
+    while (state.preAlertHistory.length > POPUP_PRE_ALERT_HISTORY_LIMIT) {
+      state.preAlertHistory.shift();
     }
     state.lastConfidence = match.confidence || 0;
     if (match.verified) {
@@ -679,11 +791,72 @@
         state.popupEventActive = true;
         state.popupEventStartedAt = now;
         state.popupEventLastEvidenceAt = now;
-        const {x, y, width, height} = popupEvidenceBox(match);
+        const analysisBox = summarizeBox(popupEvidenceBox(match));
+        const historySnapshot = state.preAlertHistory.slice(-POPUP_PRE_ALERT_HISTORY_LIMIT);
+        const triggerTrail = historySnapshot.map((entry) => ({
+          capturedAt: new Date(entry.capturedAt).toISOString(),
+          offsetFromAlertMs: entry.capturedAt - now,
+          frameId: entry.frameId,
+          presentedFrames: entry.presentedFrames,
+          mediaTime: entry.mediaTime,
+          documentHidden: entry.documentHidden,
+          verified: entry.verified,
+          detectedType: entry.detectedType,
+          templateEvidence: entry.templateEvidence,
+          structuralEvidence: entry.structuralEvidence,
+          score: entry.score,
+          normalizedScore: entry.normalizedScore,
+          confidence: entry.confidence,
+          titleEvidence: entry.titleEvidence,
+          box: entry.box ? { ...entry.box } : null,
+          structure: entry.structure,
+          colorEvidence: entry.colorEvidence,
+          topTemplate: entry.topTemplate
+        }));
+        const preAlertFrames = historySnapshot
+          .filter((entry) => entry.data && entry.width > 0 && entry.height > 0)
+          .map((entry) => ({
+            capturedAt: entry.capturedAt,
+            offsetFromAlertMs: entry.capturedAt - now,
+            frameId: entry.frameId,
+            verified: entry.verified,
+            detectedType: entry.detectedType,
+            evidenceKind: entry.structuralEvidence || entry.templateEvidence || null,
+            confidence: entry.confidence,
+            normalizedScore: entry.normalizedScore,
+            width: entry.width,
+            height: entry.height,
+            box: entry.box ? { ...entry.box } : null,
+            data: new Uint8ClampedArray(entry.data)
+          }));
         this.triggerPopupStructureAlert(alertType, {evidence:{
-          detectorVersion:'2026-12-09.1', type:alertType,
+          detectorVersion:'2026-12-09.2',
+          type:alertType,
+          detectedType:match.detectedType || alertType,
+          templateEvidence:match.templateEvidence || null,
+          structuralEvidence:match.structuralEvidence || null,
+          score:roundMetric(match.score, 3),
+          normalizedScore:roundMetric(match.normalizedScore, 4),
+          confidence:roundMetric(match.confidence, 4),
+          titleEvidence:Boolean(match.titleEvidence),
+          consecutiveCount:state.consecutiveCount,
+          requiredConsecutive,
+          recentEvidenceCount:state.recentPopupEvidence.length,
+          floatingMovement:isFloatingActivation
+            ? roundMetric(floatingTrackMovement(state.recentPopupEvidence), 2)
+            : null,
+          hasStrongWarmPair:isFloatingActivation ? Boolean(hasStrongWarmPair) : null,
+          duplicateFramesSkipped:state.duplicateFramesSkipped,
+          frameId:Number.isFinite(frameMeta?.frameId) ? frameMeta.frameId : null,
+          presentedFrames:Number.isFinite(frameMeta?.presentedFrames) ? frameMeta.presentedFrames : null,
+          mediaTime:Number.isFinite(frameMeta?.mediaTime) ? roundMetric(frameMeta.mediaTime, 3) : null,
+          documentHidden:typeof frameMeta?.documentHidden === 'boolean' ? frameMeta.documentHidden : null,
           analysisSize:{width:imageData.width, height:imageData.height},
-          analysisBox:{x,y,width,height}
+          analysisBox,
+          structure:summarizeStructure(match.structure),
+          colorEvidence:summarizeColorEvidence(match.colorEvidence),
+          triggerTrail,
+          preAlertFrames
         }});
       }
 
@@ -940,15 +1113,26 @@
     }
   };
 
-  // 화면 공유를 끊었다 다시 시작할 때 보조 이력이 이전 세션의 첫 프레임과
-  // 이어지지 않게, 기본 reset이 알지 못하는 정확도 보강 상태도 함께 비운다.
+  // 화면 공유를 끊었다 다시 시작할 때 보조 이력과 팝업 세션 잠금이 이전 세션의
+  // 첫 프레임과 이어지지 않게, 기본 reset이 알지 못하는 정확도 보강 상태도 모두 비운다.
   const originalReset = proto.reset;
   proto.reset = function resetDetectorEvidenceHistory() {
     const result = originalReset.call(this);
     this.popupState.lastMatch = null;
+    this.popupState.lastDetectedSubtype = '';
     this.popupState.lastAlertAt = 0;
     this.popupState.cooldownTrackMatch = null;
     this.popupState.recentPopupEvidence = [];
+    this.popupState.popupEventActive = false;
+    this.popupState.popupEventStartedAt = 0;
+    this.popupState.popupEventLastEvidenceAt = 0;
+    this.popupState.repeatAlertUntil = 0;
+    this.popupState.repeatAlertCount = 0;
+    this.popupState.repeatAlertType = '';
+    this.popupState.colorIndependentScanIndex = 0;
+    this.popupState.preAlertHistory = [];
+    this.popupState.duplicateFramesSkipped = 0;
+    this.popupState.lastPresentedFrameKey = null;
     ensureJanusState(this.janusState);
     this.janusState.moveEvidenceHistory = [];
     this.janusState.lastConfirmedAt = 0;

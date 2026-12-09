@@ -1,7 +1,8 @@
-import { bindPopupRecording } from './popup-recording.js?v=20261209-evidence';
+import { bindPopupRecording } from './popup-recording.js?v=20261209-review1';
 import { pickRegion } from './region-picker.js?v=20261103-zoom';
 import { LABELS, BUFFS, KEY, loadConfig, saveConfig, ExperienceTracker, AlertGate } from './state.js?v=20261103-rows';
 import { WorkerPool, cropVideo } from './workers.js?v=20261103-rows';
+import { composeRuneStatus } from './rune-status.js?v=20261209-review1';
 
 const config = loadConfig(window.storageManager?.loadConfig());
 const root = document.getElementById('monitor-toolbox');
@@ -21,7 +22,35 @@ function persist() {
   catch { document.getElementById('monitor-feedback').textContent = '설정 저장 공간이 부족합니다.'; }
 }
 
+// 룬은 기존·정밀 두 경로의 상태를 따로 보관해 합성한다(rune-status.js 참조).
+const runeSources = { precision: null, legacy: null, notice: '' };
+function resetRuneSources() { runeSources.precision = null; runeSources.legacy = null; runeSources.notice = ''; }
+function renderRune() {
+  const rune = config.items.rune;
+  const state = composeRuneStatus({ enabled: rune.enabled, mode: rune.mode, ...runeSources });
+  statuses.rune = state.text;
+  const element = root.querySelector('[data-status="rune"]');
+  if (!element) return state;
+  if (element.textContent !== state.text) {
+    element.textContent = state.text;
+    element.title = state.text;
+  }
+  const className = state.detected ? 'status-pill detected' : state.live ? 'status-pill active' : '';
+  if (element.className !== className) element.className = className;
+  return state;
+}
+function setRuneSource(source, value) {
+  runeSources[source] = value;
+  runeSources.notice = '';
+  renderRune();
+}
+
 function setStatus(key, message) {
+  if (key === 'rune') {
+    runeSources.notice = message;
+    renderRune();
+    return;
+  }
   statuses[key] = message;
   const element = root.querySelector(`[data-status="${key}"]`);
   if (element && element.textContent !== message) {
@@ -95,6 +124,7 @@ function render() {
       <label class="btn btn-secondary">감시 설정 복원<input type="file" accept="application/json" data-restore hidden></label>
       <span id="monitor-feedback" role="status"></span>
     </footer>`;
+  renderRune();
 }
 
 function play(item, key) {
@@ -181,6 +211,12 @@ root.addEventListener('change', async event => {
       row.querySelector('[data-group-count]').textContent = item.groups.length;
     }
     if (!['volume','sound','telegram','repeat'].includes(field)) {
+      if (key === 'rune') {
+        // 모드·영역이 바뀌면 이전 경로의 감지 상태가 남지 않게 한다. 안내 문구는 유지한다.
+        runeSources.precision = null;
+        runeSources.legacy = null;
+        renderRune();
+      }
       generation++;
       errors.clear();
       hits.clear();
@@ -278,11 +314,11 @@ function selectRegion(key) {
   });
 }
 async function analyze(key,video,epoch){const item=config.items[key];if(!item.enabled)return;const capture=cropVideo(video,item.roi);const now=Date.now();let result;
- if(key==='rune'){if(item.mode==='legacy')return;result=await pool.call(key,{type:'detect-v15',...capture,context:{engine:'v15',frameId:'native:'+now,sampledAt:now,roi:capture.roi,sourceSize:capture.sourceSize}});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const active=result.result?.objects?.length>0;if(stable('rune-model',active)){lastRune=now;emit('rune','미니맵에서 룬이 감지됐어요.',item);}else if(!active&&now-Math.max(lastRune,lastLegacyRune)>5000)gate.reset('rune');setStatus(key,active?'룬 발견':'정밀 미니맵 감시 중');}
+ if(key==='rune'){if(item.mode==='legacy')return;result=await pool.call(key,{type:'detect-v15',...capture,context:{engine:'v15',frameId:'native:'+now,sampledAt:now,roi:capture.roi,sourceSize:capture.sourceSize}});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const active=result.result?.objects?.length>0;setRuneSource('precision',{active,text:active?'룬 발견':'정밀 미니맵 감시 중'});if(stable('rune-model',active)){lastRune=now;emit('rune','미니맵에서 룬이 감지됐어요.',item);}else if(!active&&now-Math.max(lastRune,lastLegacyRune)>5000)gate.reset('rune');}
  if(key==='buff'){if(!item.groups.length){setStatus(key,'감시할 버프 그룹을 선택해주세요.');return;}result=await pool.call(key,{type:'process',imageData:capture.imageData,sourceSize:{width:capture.imageData.width,height:capture.imageData.height},activeGroups:item.groups,buffSlotInputMode:'croppedRoi',sampledAt:now});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const rows=result.bestByGroup||[];let found=0;for(const row of Array.isArray(rows)?rows:Object.values(rows)){if(!row.accepted||!item.groups.includes(row.group))continue;const seconds=row.countdown?.totalSeconds;if(!Number.isFinite(seconds))continue;found++;const id='buff:'+row.group,active=seconds<=item.lead;if(stable(id,active))emit(id,(BUFFS.find(x=>x.id===row.group)?.name||'버프')+' 종료까지 '+seconds+'초',item);if(!active)gate.reset(id);}setStatus(key,result.performance?.matcherModelStatus==='loading'?'버프 모델 준비 중':found+'개 버프 시간 인식 · 감시 중');}
  if(key==='exp'){result=await pool.call(key,{type:'process',sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,barStrips:[],candidates:[{label:'manual',regionPixels:capture.roi,imageData:capture.imageData}],includePreview:false});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const state=exp.observe(result.reading,Date.now(),item.stall);if(state.stalled)emit('exp','경험치가 '+state.seconds+'초 동안 오르지 않았어요.',item);else gate.reset('exp');setStatus(key,state.ready?'경험치 '+state.value+' · '+state.seconds+'초 유지':'경험치 숫자 판독 대기 · 영역을 확인하세요');}
 }
-async function tick(){try{const manager=window.screenCaptureManager,video=manager?.videoEl;const live=manager?.isStreaming&&video?.readyState>=2;if(!live){if(streaming){generation++;pool.close();gate.reset();exp.reset();hits.clear();for(const key in LABELS)setStatus(key,config.items[key].enabled?'화면 공유 대기':'감시 꺼짐');}streaming=false;return;}streaming=true;const epoch=generation;for(const key of ['rune','buff','exp']){if(!config.items[key].enabled){setStatus(key,'감시 꺼짐');continue;}if(Date.now()<(errors.get(key)||0))continue;try{await analyze(key,video,epoch);}catch(error){errors.set(key,Date.now()+10000);setStatus(key,'감지 오류 · '+error.message);}if(epoch!==generation)break;}}finally{setTimeout(tick,500);}}
+async function tick(){try{const manager=window.screenCaptureManager,video=manager?.videoEl;const live=manager?.isStreaming&&video?.readyState>=2;if(!live){if(streaming){generation++;pool.close();gate.reset();exp.reset();hits.clear();resetRuneSources();for(const key in LABELS)setStatus(key,config.items[key].enabled?'화면 공유 대기':'감시 꺼짐');}streaming=false;return;}streaming=true;const epoch=generation;for(const key of ['rune','buff','exp']){if(!config.items[key].enabled){setStatus(key,'감시 꺼짐');continue;}if(Date.now()<(errors.get(key)||0))continue;try{await analyze(key,video,epoch);}catch(error){errors.set(key,Date.now()+10000);setStatus(key,'감지 오류 · '+error.message);}if(epoch!==generation)break;}}finally{setTimeout(tick,500);}}
 const captureManager = window.screenCaptureManager;
 const popupRecording = bindPopupRecording(document.getElementById('popup-recording'));
 captureManager.getMonitorRegions = () => Object.entries(config.items)
@@ -321,6 +357,7 @@ captureManager.stopCapture = () => {
   gate.reset();
   exp.reset();
   hits.clear();
+  resetRuneSources();
   return originalStop();
 };
 window.addEventListener('pagehide', () => pool.close());
@@ -334,15 +371,27 @@ window.mapleNativeMonitors = {
   },
   async testTelegramAlerts() {
     const results = [];
+    // 텔레그램 전송기는 같은 문구를 3초 동안 중복 전송하지 않는다. 테스트를 연달아 누르면
+    // 메시지 없는 skipped 결과가 실패로 표시되므로 실행마다 구분 문구를 붙인다.
+    const run = new Date().toLocaleTimeString('ko-KR', { hour12: false });
     for (const [key, label] of Object.entries(LABELS)) {
-      const result = await notify(key, '[모의 감지 테스트] ' + label + ' 자동 전송 경로 확인', config.items[key]);
-      results.push({ key, ok: result?.ok === true, message: result?.message });
+      const result = await notify(key, '[모의 감지 테스트 ' + run + '] ' + label + ' 자동 전송 경로 확인', config.items[key]);
+      const message = result?.message || (result?.skipped ? label + ' 알림을 이미 전송 중입니다.' : undefined);
+      results.push({ key, ok: result?.ok === true, message });
     }
     return results;
   },
   stop: () => { generation++; pool.close(); },
   getStatuses: () => ({...statuses}),
   resetSettings: () => localStorage.removeItem(KEY),
+};
+// app.js의 기존 룬 감지 콜백이 같은 상태 요소를 직접 덮어쓰지 않고 이 경로로 합성되게 한다.
+window.mapleRuneStatus = {
+  legacy(text, detected) {
+    if (config.items.rune.mode === 'precision') return true;
+    setRuneSource('legacy', { text: String(text || ''), detected: Boolean(detected) });
+    return true;
+  },
 };
 window.dispatchEvent(new Event('maple-monitors-ready'));
 tick();

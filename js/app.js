@@ -8,16 +8,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // 3. 이미지 분석 콜백 바인딩
   window.imageAnalyzer.onRuneStatusChange = (statusText, isDetected) => {
+    const isLive = window.screenCaptureManager?.isStreaming;
+    const text = isDetected || !isLive ? statusText : '🟢 미니맵 스캔 중 (인식되지 않음)';
+    // 감시 도구함이 로드되면 정밀 모델 상태와 합성해 표시한다(번갈아 덮어쓰기 방지).
+    if (window.mapleRuneStatus?.legacy(text, isDetected)) return;
     const pill = document.getElementById('rune-status-pill');
     if (pill) {
-      if (isDetected) {
-        pill.textContent = statusText;
-        pill.className = 'status-pill detected';
-      } else {
-        const isLive = window.screenCaptureManager?.isStreaming;
-        pill.textContent = isLive ? '🟢 미니맵 스캔 중 (인식되지 않음)' : statusText;
-        pill.className = isLive ? 'status-pill active' : 'status-pill';
-      }
+      pill.textContent = text;
+      pill.className = isDetected ? 'status-pill detected' : isLive ? 'status-pill active' : 'status-pill';
     }
   };
 

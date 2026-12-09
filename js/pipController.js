@@ -15,6 +15,7 @@ class PipController {
 
     this.isPipActive = false;
     this.renderInterval = null;
+    this.updateTimer = null;
   }
 
   async togglePip() {
@@ -89,7 +90,11 @@ class PipController {
         `;
         this.pipWindow.document.body.appendChild(container);
 
-        this.pipWindow.addEventListener('pagehide', () => {
+        const pipWindow = this.pipWindow;
+        pipWindow.addEventListener('pagehide', () => {
+          if (this.pipWindow !== pipWindow) return;
+          this.stopUpdateLoop();
+          this.pipWindow = null;
           this.isPipActive = false;
         });
 
@@ -107,7 +112,7 @@ class PipController {
       this.pipVideo.addEventListener('leavepictureinpicture', () => {
         this.isPipActive = false;
         if (this.renderInterval) clearInterval(this.renderInterval);
-      });
+      }, { once: true });
 
       this.isPipActive = true;
       this.startCanvasRenderLoop();
@@ -118,6 +123,7 @@ class PipController {
   }
 
   closePip() {
+    this.stopUpdateLoop();
     if (this.pipWindow) {
       this.pipWindow.close();
       this.pipWindow = null;
@@ -129,28 +135,49 @@ class PipController {
     if (this.renderInterval) clearInterval(this.renderInterval);
   }
 
+  // 감지 상태 pill은 기존 감지기(.detected 클래스)와 정밀 감시(문구)가 함께 갱신한다.
+  // '룬 발견' 같은 정밀 감지 문구도 경고로 보고, '감지 오류'처럼 실패를 뜻하는 문구는 제외한다.
+  static isAlertStatus(text, element) {
+    if (element?.classList?.contains('detected')) return true;
+    const value = String(text || '');
+    return /감지|발견/.test(value) && !/오류|실패/.test(value);
+  }
+
+  readStatus(id) {
+    const element = document.getElementById(id);
+    const text = element?.textContent || '';
+    return { text, alert: PipController.isAlertStatus(text, element) };
+  }
+
+  // 메인 탭이 가려지거나 최소화되면 그 문서의 requestAnimationFrame은 멈춘다.
+  // PiP 창은 화면에 보이는 별도 문서이므로 PiP 창의 타이머로 갱신해야 게임 위에서도 최신 상태가 유지된다.
   startUpdateLoop() {
+    this.stopUpdateLoop();
+    const pipWindow = this.pipWindow;
+    if (!pipWindow) return;
     const update = () => {
-      if (!this.isPipActive || !this.pipWindow) return;
-      
-      const runeText = document.getElementById('rune-status-pill')?.textContent;
-      const popupText = document.getElementById('popup-status-pill')?.textContent;
-
-      const pipRune = this.pipWindow.document.getElementById('pip-rune-pill');
-      const pipPopup = this.pipWindow.document.getElementById('pip-popup-pill');
-
-      if (pipRune && runeText) {
-        pipRune.textContent = `룬: ${runeText}`;
-        pipRune.className = runeText.includes('감지') ? 'alert-pill warn' : 'alert-pill';
+      if (!this.isPipActive || this.pipWindow !== pipWindow) return;
+      const rune = this.readStatus('rune-status-pill');
+      const popup = this.readStatus('popup-status-pill');
+      const pipRune = pipWindow.document.getElementById('pip-rune-pill');
+      const pipPopup = pipWindow.document.getElementById('pip-popup-pill');
+      if (pipRune && rune.text) {
+        pipRune.textContent = `룬: ${rune.text}`;
+        pipRune.className = rune.alert ? 'alert-pill warn' : 'alert-pill';
       }
-      if (pipPopup && popupText) {
-        pipPopup.textContent = `거탐: ${popupText}`;
-        pipPopup.className = popupText.includes('감지') ? 'alert-pill warn' : 'alert-pill';
+      if (pipPopup && popup.text) {
+        pipPopup.textContent = `거탐: ${popup.text}`;
+        pipPopup.className = popup.alert ? 'alert-pill warn' : 'alert-pill';
       }
-
-      requestAnimationFrame(update);
     };
-    requestAnimationFrame(update);
+    update();
+    this.updateTimer = { window: pipWindow, id: pipWindow.setInterval(update, 250) };
+  }
+
+  stopUpdateLoop() {
+    if (!this.updateTimer) return;
+    try { this.updateTimer.window.clearInterval(this.updateTimer.id); } catch { /* PiP 창이 이미 닫혔을 수 있다. */ }
+    this.updateTimer = null;
   }
 
   startCanvasRenderLoop() {
@@ -161,8 +188,10 @@ class PipController {
       const w = this.pipCanvas.width;
       const h = this.pipCanvas.height;
 
-      const runeText = document.getElementById('rune-status-pill')?.textContent || '대기';
-      const popupText = document.getElementById('popup-status-pill')?.textContent || '대기';
+      const rune = this.readStatus('rune-status-pill');
+      const popup = this.readStatus('popup-status-pill');
+      const runeText = rune.text || '대기';
+      const popupText = popup.text || '대기';
 
       ctx.fillStyle = '#0a0d14';
       ctx.fillRect(0, 0, w, h);
@@ -171,14 +200,15 @@ class PipController {
       ctx.font = 'bold 12px sans-serif';
       ctx.fillText('🪶 룬·거탐 저부하 집중 감지', 16, 28);
 
-      ctx.fillStyle = runeText.includes('감지') ? '#ff4757' : '#2ed573';
+      ctx.fillStyle = rune.alert ? '#ff4757' : '#2ed573';
       ctx.font = 'bold 16px sans-serif';
       ctx.fillText(`룬: ${runeText}`, 16, 64);
 
-      ctx.fillStyle = popupText.includes('감지') ? '#ff4757' : '#2ed573';
+      ctx.fillStyle = popup.alert ? '#ff4757' : '#2ed573';
       ctx.fillText(`거탐: ${popupText}`, 16, 94);
     }, 200);
   }
 }
 
-window.pipController = new PipController();
+if (typeof module === 'object' && module.exports) module.exports = { PipController };
+if (typeof window === 'object') window.pipController = new PipController();
