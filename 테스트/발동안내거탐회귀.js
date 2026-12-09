@@ -551,6 +551,78 @@ try {
     false,
     '다른 후보가 이어져도 재알림 제한은 3초를 넘기면 안 됩니다.'
   );
+
+  // 전투 광원이 상위 후보 정원을 채워 실제 5줄 발동 안내를 밀어내지 않는지 검증한다.
+  // 실제 240x135 축소 화면의 5줄 글자(총 따뜻한 픽셀 90~170)와,
+  // 불균일하지만 따뜻한 픽셀량이 더 많은(175~188) 전투 광원 다수를 함께 배치한다.
+  const 전투혼잡화면 = 새화면();
+  for (let by = 6; by < 100; by += 16) {
+    for (let bx = 4; bx < 132; bx += 18) {
+      가변선(전투혼잡화면, bx, by, 12, 4, [242, 168, 42]);
+      가변선(전투혼잡화면, bx + 1, by + 6, 14, 3, [238, 152, 48]);
+      가변선(전투혼잡화면, bx + 2, by + 11, 5, 2, [235, 140, 52]);
+    }
+  }
+  const 글자선 = (화면, x, y, width, color) => {
+    for (let px = x; px < x + width; px++) {
+      픽셀(화면, px, y, color);
+      if ((px - x) % 2 === 0) 픽셀(화면, px, y + 1, color);
+    }
+  };
+  글자선(전투혼잡화면, 177, 36, 6, [224, 172, 60]);
+  글자선(전투혼잡화면, 169, 43, 22, [224, 172, 60]);
+  글자선(전투혼잡화면, 168, 50, 24, [224, 172, 60]);
+  글자선(전투혼잡화면, 170, 57, 20, [224, 172, 60]);
+  글자선(전투혼잡화면, 168, 64, 24, [224, 172, 60]);
+  const 전투혼잡증거 = 분석기.findPopupUniqueStructureEvidence(전투혼잡화면);
+  assert.equal(
+    전투혼잡증거?.kind,
+    'floating-activation-text',
+    '전투 광원이 화면을 가득 채워도 실제 5줄 발동 안내가 후보 탈락 없이 검출되어야 합니다.'
+  );
+  assert.ok(
+    전투혼잡증거.x >= 150 && 전투혼잡증거.x <= 178 && 전투혼잡증거.y >= 24 && 전투혼잡증거.y <= 46,
+    `전투 광원이 아닌 실제 발동 안내 좌표를 잡아야 합니다. 실제: (${전투혼잡증거.x}, ${전투혼잡증거.y})`
+  );
+
+  // 150ms 중간 틱 추적: 평상시(후보 없음)에는 빈 축소 화면을 올리지 않고,
+  // 미확정 발동 안내 후보를 추적 중인 2.5초 창에서만 정밀 확인을 이어 간다.
+  const 추적중간틱분석기 = new global.imageAnalyzer.constructor();
+  const 빈축소화면 = { width: 144, height: 81, data: new Uint8ClampedArray(144 * 81 * 4) };
+  assert.equal(
+    추적중간틱분석기.findFloatingActivationFastEvidence(빈축소화면),
+    null,
+    '평상시 후보가 없을 때는 빈 144x81 화면을 정밀 검사로 올리면 안 됩니다.'
+  );
+  추적중간틱분석기.popupState.recentPopupEvidence = [{
+    seenAt: 가상시각,
+    match: 가상일치(0.95, 166, 36)
+  }];
+  assert.equal(
+    추적중간틱분석기.findFloatingActivationFastEvidence(빈축소화면)?.found,
+    true,
+    '미확정 발동 안내 후보를 추적 중일 때는 150ms 중간 틱 정밀 검사를 이어 가야 합니다.'
+  );
+  추적중간틱분석기.popupState.cooldownActive = true;
+  assert.equal(
+    추적중간틱분석기.findFloatingActivationFastEvidence(빈축소화면),
+    null,
+    '재알림 제한 중에는 빈 144x81 화면을 정밀 검사로 올리면 안 됩니다.'
+  );
+  추적중간틱분석기.popupState.cooldownActive = false;
+  추적중간틱분석기.popupState.popupEventActive = true;
+  assert.equal(
+    추적중간틱분석기.findFloatingActivationFastEvidence(빈축소화면),
+    null,
+    '이미 확정된 거탐 사건 중에는 빈 144x81 화면을 정밀 검사로 올리면 안 됩니다.'
+  );
+  추적중간틱분석기.popupState.popupEventActive = false;
+  가상시각 += 2600;
+  assert.equal(
+    추적중간틱분석기.findFloatingActivationFastEvidence(빈축소화면),
+    null,
+    '2.5초 추적 창이 지난 오래된 후보로는 빈 144x81 화면을 정밀 검사로 올리면 안 됩니다.'
+  );
 } finally {
   Date.now = 원래시각;
 }

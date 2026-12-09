@@ -779,11 +779,27 @@
 
             const minimumBand = Math.max(2, Math.round(2 * pixelScale));
             if (bandCounts[0] < minimumBand
-              || bandCounts.slice(1).some((count) => count < minimumBand * 2)
+              || bandCounts[1] < minimumBand * 2
+              || bandCounts[2] < minimumBand * 2
+              || bandCounts[3] < minimumBand * 2
+              || bandCounts[4] < minimumBand * 2
             ) continue;
-            const lowerTotal = bandCounts.slice(1).reduce((sum, count) => sum + count, 0);
-            const balance = 1 - Math.max(...bandCounts.slice(1)) / Math.max(1, lowerTotal);
-            if (balance < 0.55) continue;
+            const lowerTotal = bandCounts[1] + bandCounts[2] + bandCounts[3] + bandCounts[4];
+            const lowerMax = Math.max(bandCounts[1], bandCounts[2], bandCounts[3], bandCounts[4]);
+            const lowerMin = Math.min(bandCounts[1], bandCounts[2], bandCounts[3], bandCounts[4]);
+            const balance = 1 - lowerMax / Math.max(1, lowerTotal);
+            const lowerBandUniformity = lowerMax / Math.max(1, lowerMin);
+            const topToLowerCountRatio = bandCounts[0] / Math.max(1, lowerTotal / 4);
+            // 적분 영상에서 이미 계산된 5줄 비율 조건(아래 4줄 균일도·상단 카운트 비율)을
+            // 후보 선별 전에 먼저 적용한다. 그렇지 않으면 전투 광원·데미지 숫자가
+            // 상위 후보 정원을 채워 실제 5줄 안내 창이 정밀 검사 전에 탈락한다.
+            if (balance < 0.55
+              || lowerBandUniformity > 1.60
+              || topToLowerCountRatio > 0.78) continue;
+            const layoutScore = (1.60 - lowerBandUniformity) * 80
+              + (0.78 - topToLowerCountRatio) * 60
+              + balance * 40
+              + Math.min(totalWarm / Math.max(1, pixelScale), 180) * 0.25;
             candidates.push({
               x,
               y,
@@ -791,11 +807,11 @@
               height: candidateHeight,
               bandCounts,
               totalWarm,
-              layoutScore: totalWarm + balance * 40
+              layoutScore
             });
-            if (candidates.length >= 360) {
+            if (candidates.length >= 480) {
               candidates.sort((left, right) => right.layoutScore - left.layoutScore);
-              candidates.length = 180;
+              candidates.length = 240;
             }
           }
         }
@@ -803,8 +819,9 @@
     }
 
     candidates.sort((left, right) => right.layoutScore - left.layoutScore);
-    candidates.length = Math.min(120, candidates.length);
+    candidates.length = Math.min(240, candidates.length);
     let best = null;
+    let bestSelectionScore = -Infinity;
     for (const candidate of candidates) {
       const bands = [];
       const rowProfiles = [];
@@ -923,12 +940,23 @@
           height - candidate.y - candidate.height
         ) <= 1
       ) ? 0.12 : 0;
+      const horizontalWarmRatio = horizontalLinks / Math.max(1, candidate.totalWarm);
       const confidence = Math.min(1, 0.66
         + Math.min(0.12, candidate.totalWarm / Math.max(1, 650 * pixelScale))
         + Math.min(0.10, meanLowerSpan / candidate.width * 0.14)
-        + Math.min(0.12, horizontalLinks / Math.max(1, candidate.totalWarm) * 0.22)
+        + Math.min(0.12, horizontalWarmRatio * 0.22)
         - edgePenalty);
-      if (!best || confidence > best.confidence) {
+      // 모든 5줄 엄격 조건을 통과한 후보끼리 비교할 때는 1.0으로 포화되는
+      // 단순 픽셀량 대신 줄 균일도·상단 숫자 분리도·줄 간격 균일도가 가장
+      // 깨끗한 중심 상자를 고른다.
+      const selectionScore = (1.60 - lowerBandUniformity) * 0.60
+        + (0.78 - topToLowerCountRatio) * 0.45
+        + Math.max(0, 2.50 - lineGapUniformity) * 0.10
+        + Math.min(0.24, horizontalWarmRatio * 0.35)
+        + Math.min(0.12, meanLowerSpan / candidate.width * 0.14)
+        - edgePenalty * 1.5;
+      if (!best || selectionScore > bestSelectionScore) {
+        bestSelectionScore = selectionScore;
         best = {
           found: true,
           kind: 'floating-activation-text',
@@ -945,7 +973,7 @@
           topToLowerCountRatio,
           topSpan: bands[0].span,
           meanLowerSpan,
-          horizontalWarmRatio: horizontalLinks / Math.max(1, candidate.totalWarm),
+          horizontalWarmRatio,
           lineClusterCount: lineClusters.length,
           lineGapUniformity,
           meanLineGap
@@ -1201,7 +1229,31 @@
 
   // 150ms 중간 틱의 절반 크기 화면에서 상태를 바꾸지 않고 떠다니는 안내만
   // 가볍게 찾는다. 양성일 때만 240x135 정밀 검사를 즉시 당겨 실행한다.
+  // 이미 미확정 발동 안내 후보를 추적 중인 짧은 확인 창(2.5초)에서는 144x81
+  // 축소로 1픽셀 줄 간격이 뭉개져 중간 프레임을 놓치지 않도록 정밀 검사를 이어 간다.
   proto.findFloatingActivationFastEvidence = function findFloatingActivationFastEvidence(imageData) {
+    const state = this.popupState;
+    const now = Date.now();
+    const trackingUnconfirmedFloating = Boolean(
+      state
+      && !state.cooldownActive
+      && !state.popupEventActive
+      && Array.isArray(state.recentPopupEvidence)
+      && state.recentPopupEvidence.some((entry) => (
+        entry
+        && now - entry.seenAt <= 2500
+        && ['floating-activation-text', 'floating-activation-layout']
+          .includes(entry.match?.structuralEvidence)
+      ))
+    );
+    if (trackingUnconfirmedFloating) {
+      return {
+        found: true,
+        kind: 'floating-activation-tracking',
+        type: '발동 안내형 거짓말 탐지기',
+        confidence: 0
+      };
+    }
     return findFloatingActivationText(imageData)
       || findColorIndependentFloatingActivation(imageData);
   };
