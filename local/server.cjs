@@ -4,7 +4,7 @@ const {MirrorCache,assetPath,mime}=require('./mirror-cache.cjs');
 const PROJECT=path.resolve(__dirname,'..'),CACHE=path.join(PROJECT,'local-cache');
 function sanitizeHtml(html){
  return html.replace(/<script\b([^>]*)>[\s\S]*?<\/script>/gi,(full,attrs)=>{const match=attrs.match(/\bsrc=["']([^"']+)["']/i);return match&&match[1].startsWith('/assets/')&&/type=["']module["']/.test(attrs)?full:'';})
- .replace('</head>','<link rel="stylesheet" href="/local/navigation.css"><script defer src="/legacy/js/거탐인식기기준.js"></script><script defer src="/legacy/js/imageAnalyzer.js"></script><script defer src="/legacy/js/검출정확도개선.js"></script><script defer src="/legacy/js/거탐검출정확도.js"></script><script defer src="/local/popup-bridge.js"></script></head>')
+ .replace('</head>','<link rel="stylesheet" href="/local/navigation.css"><script defer src="/legacy/js/거탐인식기기준.js"></script><script defer src="/legacy/js/imageAnalyzer.js"></script><script defer src="/legacy/js/검출정확도개선.js"></script><script defer src="/legacy/js/거탐검출정확도.js"></script><script defer src="/legacy/js/telegramNotifier.js"></script><script defer src="/local/popup-bridge.js"></script></head>')
  .replace('<body>','<body><nav class="local-mode-nav"><a href="/">개인용 메이플 탐지기</a><strong>정밀 감지</strong><a href="/legacy/index.html" target="_blank" rel="noopener">기존 룬·거탐 열기 ↗</a><a href="/local/status" target="_blank" rel="noopener">모델 준비 상태</a></nav>');
 }
 const precisePolicy="default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'";
@@ -15,6 +15,8 @@ const RUNTIME_FILE=/^\/(?:legacy|maple-timer)\/precise\/runtime\/((?:assets|mode
 // 텔레그램 중계는 Cloudflare workers.dev 주소다. 계정 하위 도메인이 사람마다 달라 와일드카드로 두고,
 // MAPLE_RELAY_ORIGIN에 정확한 https 출처를 주면 그 출처만 허용한다.
 function relayOrigin(value=process.env.MAPLE_RELAY_ORIGIN){try{const u=new URL(value);if(u.protocol==='https:'&&!u.username&&!u.password&&u.pathname==='/'&&!u.search&&!u.hash)return u.origin;}catch{}return 'https://*.workers.dev';}
+// 정밀 모드 문서는 기존 거탐 알림을 텔레그램으로 보내야 하므로 문서 응답에만 텔레그램·중계 출처를 더한다. 워커·자산 응답은 precisePolicy 그대로다.
+function preciseDocumentPolicy(relay=relayOrigin()){return precisePolicy.replace("connect-src 'self' blob:;","connect-src 'self' blob: https://api.telegram.org "+relay+";");}
 function legacyPolicy(relay=relayOrigin()){return "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' https://api.telegram.org "+relay+"; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'";}
 async function createServer({offline=false,cacheRoot=CACHE}={}){
  const cache=new MirrorCache(cacheRoot,{offline});await cache.initialize();let saving=Promise.resolve();
@@ -24,13 +26,13 @@ async function createServer({offline=false,cacheRoot=CACHE}={}){
   if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405,{Allow:'GET, HEAD'});res.end('Read-only local server');return;}
   const raw=req.url.split('?')[0];let pathname;
   try{pathname=decodeURIComponent(raw);if(pathname.includes('\\')||/[\u0000-\u001f:]/.test(pathname)||pathname.split('/').some(x=>x==='..'||x==='.'))throw Error();}catch{res.writeHead(400);res.end('Invalid path');return;}
-  const send=(code,bytes,type)=>{res.writeHead(code,{'Content-Type':type,'X-Content-Type-Options':'nosniff','Cache-Control':'no-cache','Referrer-Policy':'no-referrer','Content-Security-Policy':pathname.startsWith('/legacy/')&&!RUNTIME_FILE.test(pathname)&&!pathname.endsWith('.worker.js')?legacyPolicy():precisePolicy});res.end(req.method==='HEAD'?undefined:bytes);};
+  const send=(code,bytes,type,policy)=>{res.writeHead(code,{'Content-Type':type,'X-Content-Type-Options':'nosniff','Cache-Control':'no-cache','Referrer-Policy':'no-referrer','Content-Security-Policy':policy||(pathname.startsWith('/legacy/')&&!RUNTIME_FILE.test(pathname)&&!pathname.endsWith('.worker.js')?legacyPolicy():precisePolicy)});res.end(req.method==='HEAD'?undefined:bytes);};
   try{
    if(['/local/popup-bridge.js','/local/engine-test.html','/local/engine-test.js'].includes(pathname))return send(200,await fs.readFile(path.join(__dirname,path.basename(pathname))),mime(pathname));
    if(pathname==='/local/fixture-positive.jpg')return send(200,await fs.readFile(path.join(PROJECT,'테스트','자료','룬장식물_20260921','정상룬.jpg')),'image/jpeg');
    if(pathname==='/local/status')return send(200,JSON.stringify(cache.status(),null,2),'application/json; charset=utf-8');
    if(pathname==='/'||pathname==='/index.html')return send(200,await fs.readFile(path.join(__dirname,'launcher.html')),'text/html; charset=utf-8');
-   if(pathname==='/precise'||pathname==='/guide')return send(200,sanitizeHtml(await fs.readFile(path.join(__dirname,'upstream.html'),'utf8')),'text/html; charset=utf-8');
+   if(pathname==='/precise'||pathname==='/guide')return send(200,sanitizeHtml(await fs.readFile(path.join(__dirname,'upstream.html'),'utf8')),'text/html; charset=utf-8',preciseDocumentPolicy());
    if(pathname==='/local/navigation.css')return send(200,await fs.readFile(path.join(__dirname,'navigation.css')),'text/css; charset=utf-8');
    const runtime=pathname.match(RUNTIME_FILE);
    if(runtime)return send(200,await fs.readFile(path.join(PROJECT,'precise','runtime',...runtime[1].split('/'))),mime(runtime[1]));
@@ -49,4 +51,4 @@ async function createServer({offline=false,cacheRoot=CACHE}={}){
  return{server,cache,flush:()=>saving};
 }
 if(require.main===module)createServer({offline:process.argv.includes('--offline')}).then(({server})=>{server.on('error',e=>{console.error(e.message);process.exitCode=1;});server.listen(8765,'127.0.0.1',()=>console.log('메이플 탐지기: http://127.0.0.1:8765'));}).catch(e=>{console.error(e);process.exitCode=1;});
-module.exports={createServer,sanitizeHtml,legacyPolicy,relayOrigin};
+module.exports={createServer,sanitizeHtml,legacyPolicy,preciseDocumentPolicy,relayOrigin};
