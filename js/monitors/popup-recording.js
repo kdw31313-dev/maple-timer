@@ -132,8 +132,8 @@ export function bindPopupRecording(panel) {
     if (latestClip) downloadClip(latestClip);
   });
 
-  async function saveClip(clip, destination) {
-    latestClip = clip;
+  async function saveClip(files, destination) {
+    latestClip = files[0];
     download.hidden = false;
     let output;
     let permissionMissing = false;
@@ -141,10 +141,13 @@ export function bindPopupRecording(panel) {
       permissionMissing = Boolean(destination) && await destination.queryPermission(WRITE_PERMISSION) !== 'granted';
       if (destination && !permissionMissing) {
         show('선택한 폴더에 저장 중…');
-        const file = await destination.getFileHandle(clip.name, {create:true});
-        output = await file.createWritable();
-        await output.write(clip.blob);
-        await output.close();
+        for (const clip of files) {
+          const file = await destination.getFileHandle(clip.name, {create:true});
+          output = await file.createWritable();
+          await output.write(clip.blob);
+          await output.close();
+          output = null;
+        }
         if (destination === folder) reauthorize.hidden = true;
         show('녹화 저장 완료 · ' + destination.name);
         return;
@@ -153,7 +156,7 @@ export function bindPopupRecording(panel) {
       permissionMissing = error.name === 'NotAllowedError' || error.name === 'SecurityError';
       try { await output?.abort(); } catch { /* The stream may already be closed. */ }
     }
-    downloadClip(clip);
+    files.forEach(downloadClip);
     if (permissionMissing && destination === folder && typeof destination?.requestPermission === 'function') {
       reauthorize.hidden = false;
       show('폴더 쓰기 권한이 없어 브라우저 다운로드를 요청했습니다. 다음 녹화 전에 저장 권한을 다시 허용하세요.');
@@ -168,7 +171,38 @@ export function bindPopupRecording(panel) {
     if (current.recorder.state !== 'inactive') current.recorder.stop();
   }
 
-  function record(stream) {
+  function record(stream, video, evidence) {
+    const event = {...evidence, alertAt:new Date().toISOString(), region:null};
+    const preview = panel.querySelector('[data-alert-preview]');
+    let snapshot;
+    try {
+      if (video?.readyState >= 2 && video.videoWidth) {
+        const canvas = preview.querySelector('canvas');
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        event.sourceSize = {width:canvas.width, height:canvas.height};
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0);
+        if (evidence?.analysisBox) {
+          const {x,y,width,height} = evidence.analysisBox;
+          const sx = canvas.width / evidence.analysisSize.width;
+          const sy = canvas.height / evidence.analysisSize.height;
+          const left = Math.max(0, Math.floor(x*sx));
+          const top = Math.max(0, Math.floor(y*sy));
+          event.region = {x:left, y:top, width:Math.min(canvas.width, Math.ceil((x+width)*sx))-left,
+            height:Math.min(canvas.height, Math.ceil((y+height)*sy))-top};
+          ctx.strokeStyle = '#ff3636';
+          ctx.lineWidth = Math.max(2, canvas.width/480);
+          ctx.strokeRect(left, top, event.region.width, event.region.height);
+        }
+        preview.hidden = false;
+        if (toggle.checked) snapshot = new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      }
+    } catch { preview.hidden = true; }
+    if (current?.recorder.state === 'recording') {
+      current.events.push({event,snapshot});
+      return;
+    }
     if (!initialized || !toggle.checked || current || typeof MediaRecorder !== 'function') return;
     const tracks = stream?.getVideoTracks().filter(track => track.readyState === 'live') || [];
     if (!tracks.length) return;
@@ -183,7 +217,7 @@ export function bindPopupRecording(panel) {
       const chunks = [];
       const destination = folder;
       const recordedAt = new Date().toISOString().replace(/[:.]/g, '-');
-      const job = { recorder, timeout: null };
+      const job = { recorder, timeout: null, events:[{event,snapshot}] };
       current = job;
       recorder.ondataavailable = ({data}) => { if (data.size) chunks.push(data); };
       recorder.onerror = () => {
@@ -203,12 +237,33 @@ export function bindPopupRecording(panel) {
           const type = recorder.mimeType || chunks[0].type || 'video/webm';
           const extension = type.includes('mp4') ? 'mp4' : 'webm';
           const name = `메이플-거탐-${recordedAt}-${crypto.randomUUID().slice(0, 8)}.${extension}`;
-          await saveClip({name, blob:new Blob(chunks, {type})}, destination);
+          const base = name.slice(0, -(extension.length + 1));
+          const files = [{name, blob:new Blob(chunks, {type})}];
+          const alerts = [];
+          for (const [index, item] of job.events.entries()) {
+            const png = await item.snapshot;
+            const screenshot = png ? base + (index ? '-' + (index+1) : '') + '.png' : null;
+            if (png) files.push({name:screenshot, blob:png});
+            alerts.push({...item.event, offsetMs:Math.max(0, Date.parse(item.event.alertAt)-startedAt), screenshot});
+          }
+          const metadata = {video:name, recordingStartedAt:new Date(startedAt).toISOString(), alerts};
+          files.push({name:base+'.json', blob:new Blob([JSON.stringify(metadata,null,2)], {type:'application/json'})});
+          const links = panel.querySelector('[data-evidence-links]');
+          links.replaceChildren();
+          for (const file of files.slice(1)) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.textContent = file.name.endsWith('.json') ? '감지 기록 다운로드' : '캡처 다운로드';
+            button.onclick = () => downloadClip(file);
+            links.append(button);
+          }
+          await saveClip(files, destination);
         } finally {
           current = undefined;
           updateButtons();
         }
       };
+      const startedAt = Date.now();
       recorder.start(1000);
       job.timeout = setTimeout(stop, CLIP_MS);
       updateButtons();

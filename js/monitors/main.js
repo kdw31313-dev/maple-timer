@@ -1,4 +1,4 @@
-import { bindPopupRecording } from './popup-recording.js?v=20261103-folder-permission';
+import { bindPopupRecording } from './popup-recording.js?v=20261209-evidence';
 import { pickRegion } from './region-picker.js?v=20261103-zoom';
 import { LABELS, BUFFS, KEY, loadConfig, saveConfig, ExperienceTracker, AlertGate } from './state.js?v=20261103-rows';
 import { WorkerPool, cropVideo } from './workers.js?v=20261103-rows';
@@ -305,7 +305,7 @@ window.audioNotifier.notify = (message, category, options) => {
   } else if (category === 'popup') {
     const popup = config.items.popup;
     if (!popup.enabled) return;
-    if (!options?.repeat) popupRecording.record(captureManager.mediaStream);
+    if (!options?.repeat) popupRecording.record(captureManager.mediaStream, captureManager.videoEl, options?.evidence);
     notify('popup', message, popup, options);
     setTimeout(() => { if (popup.enabled && captureManager.isStreaming) play(popup, 'popup'); }, 400);
   } else {

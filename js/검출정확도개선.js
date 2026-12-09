@@ -679,7 +679,12 @@
         state.popupEventActive = true;
         state.popupEventStartedAt = now;
         state.popupEventLastEvidenceAt = now;
-        this.triggerPopupStructureAlert(alertType);
+        const {x, y, width, height} = popupEvidenceBox(match);
+        this.triggerPopupStructureAlert(alertType, {evidence:{
+          detectorVersion:'2026-12-09.1', type:alertType,
+          analysisSize:{width:imageData.width, height:imageData.height},
+          analysisBox:{x,y,width,height}
+        }});
       }
 
       if (state.isDetected && !sameCooldownEvent

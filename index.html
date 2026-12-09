@@ -87,6 +87,11 @@
           <button type="button" class="btn btn-small btn-secondary" data-record-folder disabled>바탕화면 폴더 선택</button>
           <button type="button" class="btn btn-small btn-secondary" data-record-reauthorize hidden>저장 권한 다시 허용</button>
           <button type="button" class="btn btn-small btn-secondary" data-record-download hidden>최근 영상 다운로드</button>
+          <div data-evidence-links></div>
+          <figure data-alert-preview hidden style="width:min(100%,640px);margin:0">
+            <figcaption>최근 거탐 알림 순간</figcaption>
+            <canvas style="width:100%;height:auto"></canvas>
+          </figure>
           <span class="status-pill" data-record-status role="status">녹화 설정 확인 중</span>
         </div>
         <div class="monitor-telegram" aria-label="텔레그램 알림">
@@ -151,12 +156,12 @@
   <script src="js/익스트림골드인식기준.js?v=20260917-1"></script>
   <script src="js/영상학습인식기준.js?v=20260918-2"></script>
   <script src="js/imageAnalyzer.js?v=20260825-3"></script>
-  <script src="js/검출정확도개선.js?v=20261103-recording"></script>
+  <script src="js/검출정확도개선.js?v=20261209-evidence"></script>
   <script src="js/룬검출정확도.js?v=20261007-1"></script>
   <script src="js/거탐검출정확도.js?v=20260825-3"></script>
   <script src="js/screenCapture.js?v=20261208-monitor"></script>
   <script src="js/pipController.js?v=20260820-1"></script>
   <script src="js/app.js?v=20261103-link"></script>
-  <script type="module" src="js/monitors/main.js?v=20261104-live-config"></script>
+  <script type="module" src="js/monitors/main.js?v=20261209-evidence"></script>
 </body>
 </html>
