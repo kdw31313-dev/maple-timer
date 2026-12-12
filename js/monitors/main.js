@@ -151,7 +151,10 @@ function notify(key, message, item, options) {
   if (options?.telegram !== false) {
     const notifier = window.telegramNotifier;
     delivery = item.telegram
-      ? notifier?.sendAlert(message, key)
+      ? (options?.test ? notifier?.sendAlert(message, key)
+        : notifier?.sendDetectionPhoto(message, key, {
+          video:captureManager.videoEl, roi:item.roi, ...options?.evidence,
+        }))
       : notifier?.report({ ok: false, skipped: true, message: LABELS[key] + ' 텔레그램 알림이 꺼져 있습니다.' });
   }
   play(item, key);
@@ -159,10 +162,10 @@ function notify(key, message, item, options) {
   return delivery;
 }
 
-function emit(id, text, item) {
+function emit(id, text, item, evidence) {
   if (!gate.accept(id, true, Date.now(), Number(item.repeat))) return;
   const key = id.split(':')[0];
-  notify(key, text, item);
+  notify(key, text, item, {evidence});
   setStatus(key, text);
 }
 
@@ -314,9 +317,9 @@ function selectRegion(key) {
   });
 }
 async function analyze(key,video,epoch){const item=config.items[key];if(!item.enabled)return;const capture=cropVideo(video,item.roi);const now=Date.now();let result;
- if(key==='rune'){if(item.mode==='legacy')return;result=await pool.call(key,{type:'detect-v15',...capture,context:{engine:'v15',frameId:'native:'+now,sampledAt:now,roi:capture.roi,sourceSize:capture.sourceSize}});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const active=result.result?.objects?.length>0;setRuneSource('precision',{active,text:active?'룬 발견':'정밀 미니맵 감시 중'});if(stable('rune-model',active)){lastRune=now;emit('rune','미니맵에서 룬이 감지됐어요.',item);}else if(!active&&now-Math.max(lastRune,lastLegacyRune)>5000)gate.reset('rune');}
- if(key==='buff'){if(!item.groups.length){setStatus(key,'감시할 버프 그룹을 선택해주세요.');return;}result=await pool.call(key,{type:'process',imageData:capture.imageData,sourceSize:{width:capture.imageData.width,height:capture.imageData.height},activeGroups:item.groups,buffSlotInputMode:'croppedRoi',sampledAt:now});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const rows=result.bestByGroup||[];let found=0;for(const row of Array.isArray(rows)?rows:Object.values(rows)){if(!row.accepted||!item.groups.includes(row.group))continue;const seconds=row.countdown?.totalSeconds;if(!Number.isFinite(seconds))continue;found++;const id='buff:'+row.group,active=seconds<=item.lead;if(stable(id,active))emit(id,(BUFFS.find(x=>x.id===row.group)?.name||'버프')+' 종료까지 '+seconds+'초',item);if(!active)gate.reset(id);}setStatus(key,result.performance?.matcherModelStatus==='loading'?'버프 모델 준비 중':found+'개 버프 시간 인식 · 감시 중');}
- if(key==='exp'){result=await pool.call(key,{type:'process',sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,barStrips:[],candidates:[{label:'manual',regionPixels:capture.roi,imageData:capture.imageData}],includePreview:false});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const state=exp.observe(result.reading,Date.now(),item.stall);if(state.stalled)emit('exp','경험치가 '+state.seconds+'초 동안 오르지 않았어요.',item);else gate.reset('exp');setStatus(key,state.ready?'경험치 '+state.value+' · '+state.seconds+'초 유지':'경험치 숫자 판독 대기 · 영역을 확인하세요');}
+ if(key==='rune'){if(item.mode==='legacy')return;result=await pool.call(key,{type:'detect-v15',...capture,context:{engine:'v15',frameId:'native:'+now,sampledAt:now,roi:capture.roi,sourceSize:capture.sourceSize}});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const active=result.result?.objects?.length>0;setRuneSource('precision',{active,text:active?'룬 발견':'정밀 미니맵 감시 중'});if(stable('rune-model',active)){lastRune=now;emit('rune','미니맵에서 룬이 감지됐어요.',item,{imageData:capture.imageData,sampledAt:now});}else if(!active&&now-Math.max(lastRune,lastLegacyRune)>5000)gate.reset('rune');}
+ if(key==='buff'){if(!item.groups.length){setStatus(key,'감시할 버프 그룹을 선택해주세요.');return;}result=await pool.call(key,{type:'process',imageData:capture.imageData,sourceSize:{width:capture.imageData.width,height:capture.imageData.height},activeGroups:item.groups,buffSlotInputMode:'croppedRoi',sampledAt:now});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const rows=result.bestByGroup||[];let found=0;for(const row of Array.isArray(rows)?rows:Object.values(rows)){if(!row.accepted||!item.groups.includes(row.group))continue;const seconds=row.countdown?.totalSeconds;if(!Number.isFinite(seconds))continue;found++;const id='buff:'+row.group,active=seconds<=item.lead;if(stable(id,active))emit(id,(BUFFS.find(x=>x.id===row.group)?.name||'버프')+' 종료까지 '+seconds+'초',item,{imageData:capture.imageData,sampledAt:now});if(!active)gate.reset(id);}setStatus(key,result.performance?.matcherModelStatus==='loading'?'버프 모델 준비 중':found+'개 버프 시간 인식 · 감시 중');}
+ if(key==='exp'){result=await pool.call(key,{type:'process',sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,barStrips:[],candidates:[{label:'manual',regionPixels:capture.roi,imageData:capture.imageData}],includePreview:false});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const state=exp.observe(result.reading,Date.now(),item.stall);if(state.stalled)emit('exp','경험치가 '+state.seconds+'초 동안 오르지 않았어요.',item,{imageData:capture.imageData,sampledAt:now});else gate.reset('exp');setStatus(key,state.ready?'경험치 '+state.value+' · '+state.seconds+'초 유지':'경험치 숫자 판독 대기 · 영역을 확인하세요');}
 }
 async function tick(){try{const manager=window.screenCaptureManager,video=manager?.videoEl;const live=manager?.isStreaming&&video?.readyState>=2;if(!live){if(streaming){generation++;pool.close();gate.reset();exp.reset();hits.clear();resetRuneSources();for(const key in LABELS)setStatus(key,config.items[key].enabled?'화면 공유 대기':'감시 꺼짐');}streaming=false;return;}streaming=true;const epoch=generation;for(const key of ['rune','buff','exp']){if(!config.items[key].enabled){setStatus(key,'감시 꺼짐');continue;}if(Date.now()<(errors.get(key)||0))continue;try{await analyze(key,video,epoch);}catch(error){errors.set(key,Date.now()+10000);setStatus(key,'감지 오류 · '+error.message);}if(epoch!==generation)break;}}finally{setTimeout(tick,500);}}
 const captureManager = window.screenCaptureManager;
@@ -375,7 +378,7 @@ window.mapleNativeMonitors = {
     // 메시지 없는 skipped 결과가 실패로 표시되므로 실행마다 구분 문구를 붙인다.
     const run = new Date().toLocaleTimeString('ko-KR', { hour12: false });
     for (const [key, label] of Object.entries(LABELS)) {
-      const result = await notify(key, '[모의 감지 테스트 ' + run + '] ' + label + ' 자동 전송 경로 확인', config.items[key]);
+      const result = await notify(key, '[모의 감지 테스트 ' + run + '] ' + label + ' 자동 전송 경로 확인', config.items[key], {test:true});
       const message = result?.message || (result?.skipped ? label + ' 알림을 이미 전송 중입니다.' : undefined);
       results.push({ key, ok: result?.ok === true, message });
     }

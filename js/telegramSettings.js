@@ -1,4 +1,4 @@
-import { unlockTelegram } from './monitors/telegram-vault.js?v=20261103-relay';
+import { unlockTelegram } from './monitors/telegram-vault.js?v=20261212-private-photo';
 
 /** Connect and test the private Telegram destination. */
 async function bindTelegramSettings() {

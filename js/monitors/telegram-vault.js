@@ -14,7 +14,7 @@ export async function unlockTelegram(notifier) {
   const bytes = await crypto.subtle.decrypt({ name:'AES-GCM', iv:decode(vault.iv) }, key, decode(vault.ciphertext));
   const config = JSON.parse(new TextDecoder().decode(bytes));
   const target = notifier.getTarget(config);
-  if (!target.relayUrl && !/^-\d+$/.test(target.chatId)) throw Error('Invalid connection profile');
+  if (!target.relayUrl && (!/^[1-9]\d*$/.test(target.chatId) || target.threadId)) throw Error('Invalid connection profile');
 
   const saved = notifier.saveConfig({
     botToken: '', chatId: '', threadId: '', relayUrl: '', relayKey: '',

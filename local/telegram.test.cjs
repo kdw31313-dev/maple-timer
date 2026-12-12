@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const src = fs.readFileSync(path.join(__dirname,'../js/telegramNotifier.js'),'utf8');
-const target = { botToken:'123:fake_token', chatId:'-100123', threadId:'27', enabled:true };
+const target = { botToken:'123:fake_token', chatId:'12345', threadId:'', enabled:true };
 function client(fetch, config=target) {
   const window = {};
   vm.runInNewContext(src, {window, localStorage:{getItem:()=>JSON.stringify(config)}, fetch, URL, URLSearchParams, FormData, AbortSignal});
@@ -28,22 +28,22 @@ test('a successful test validates the bot and chat, then links to the sent messa
     }
     if (method === 'getChat') {
       assert.equal(options.method, 'GET');
-      assert.equal(endpoint.searchParams.get('chat_id'), '-100123');
+      assert.equal(endpoint.searchParams.get('chat_id'), '12345');
       assert.equal(endpoint.searchParams.has('message_thread_id'), false);
-      return response(200, {ok:true, result:{type:'supergroup', is_forum:true}});
+      return response(200, {ok:true, result:{type:'private'}});
     }
     assert.equal(options.method, 'POST');
-    assert.equal(options.body.get('chat_id'), '-100123');
-    assert.equal(options.body.get('message_thread_id'), '27');
+    assert.equal(options.body.get('chat_id'), '12345');
+    assert.equal(options.body.get('message_thread_id'), null);
     assert.equal(options.headers, undefined);
     assert.match(options.body.get('text'), /알림 전송 테스트/);
     return response(200, {ok:true, result:{
-      chat:{id:-100123}, message_id:98, is_topic_message:true, message_thread_id:27
+      chat:{id:12345}, message_id:98
     }});
   });
   const result = await x.client.sendTestMessage();
   assert.equal(result.ok, true);
-  assert.equal(result.messageUrl, 'https://t.me/c/123/27/98');
+  assert.equal(result.messageUrl, undefined);
   assert.deepEqual(calls, ['getMe', 'getChat', 'sendMessage']);
 });
 
@@ -69,7 +69,7 @@ test('a configured topic is rejected on a non-forum chat before sending', async 
     if (method === 'getMe') return response(200, {ok:true});
     assert.equal(method, 'getChat');
     return response(200, {ok:true, result:{type:'supergroup'}});
-  });
+  }, {...target, chatId:'-100123',threadId:'27'});
   const result = await x.client.sendTestMessage();
   assert.equal(result.ok, false);
   assert.match(result.message, /토픽이 없는 채팅/);
@@ -144,7 +144,7 @@ test('all detection categories send only text and preserve detector details', as
 
 test('automatic delivery reports disabled while connection tests still work', async () => {
   let requests = 0;
-  const x = client(async () => { requests++; return response(200, {ok:true, result:{type:'supergroup',is_forum:true}}); }, {...target, enabled:false});
+  const x = client(async () => { requests++; return response(200, {ok:true, result:{type:'private'}}); }, {...target, enabled:false});
   let reported;
   x.client.onStatus = result => { reported=result; };
   const result = await x.client.sendAlert('룬 감지', 'rune');

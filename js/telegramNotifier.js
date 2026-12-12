@@ -90,7 +90,12 @@ class TelegramNotifier {
     const relay = Boolean(target.relayUrl);
     let url, options;
     if (relay) {
-      if (sending && method !== 'sendMessage') {
+      if (method === 'sendMessage') {
+        const chat = await this.request('getChat', target);
+        if (!chat.ok) return chat;
+        if (chat.data?.type !== 'private') return {ok:false,message:'개인 대화만 지원합니다.'};
+      }
+      if (sending && method !== 'sendMessage' && method !== 'sendPhoto') {
         return { ok: false, message: '텔레그램 중계는 텍스트 메시지를 지원합니다.' };
       }
       url = new URL(target.relayUrl);
@@ -99,7 +104,15 @@ class TelegramNotifier {
         headers: { Authorization: 'Bearer ' + target.relayKey, 'Content-Type': 'application/json' },
         body: JSON.stringify({ method, text: body?.get('text') }),
       };
+      if (method === 'sendPhoto') {
+        body.set('method', method);
+        delete options.headers['Content-Type'];
+        options.body = body;
+      }
     } else {
+      if (sending && (!/^[1-9]\d*$/.test(target.chatId) || target.threadId)) {
+        return {ok:false, message:'텔레그램은 개인 대화만 지원합니다. 개인 실행 링크로 연결하세요.'};
+      }
       url = new URL('https://api.telegram.org/bot' + target.botToken + '/' + method);
       if (sending) {
         body.set('chat_id', target.chatId);
@@ -132,6 +145,7 @@ class TelegramNotifier {
     }
     if (relay && data?.relay_error) {
       const errors = {
+        private_chat_required: '감지 사진은 개인 대화로만 전송합니다.',
         unauthorized: '중계 인증 실패. 개인 실행 링크를 다시 열어주세요.',
         configuration: '중계 서버의 텔레그램 설정을 확인하세요.',
         bad_request: '중계 서버가 요청 형식을 받지 못했습니다.',
@@ -200,6 +214,70 @@ class TelegramNotifier {
     const message = formatTelegramAlert(text, category);
     // Deduplicate by the original event text so the timestamp does not affect it.
     return this.deliver(text, force, target => this.sendText(target, message));
+  }
+
+  async sendDetectionPhoto(text, category, evidence = {}) {
+    const time = new Date(evidence.sampledAt ?? Date.now());
+    const caption = formatTelegramAlert(text, category, time).slice(0, 1024);
+    return this.deliver(text, false, async target => {
+      if (!target.relayUrl && (!/^[1-9]\d*$/.test(target.chatId) || target.threadId)) {
+        return {ok:false, message:'감지 사진은 개인 대화로만 보냅니다. 개인 실행 링크를 다시 열어 연결하세요.'};
+      }
+      try {
+        // Freeze the frame before the first network request.
+        const photo = await this.capturePhoto(category, time, evidence);
+        const chat = await this.request('getChat', target);
+        if (!chat.ok) return chat;
+        if (chat.data?.type !== 'private' || (!target.relayUrl && String(chat.data.id) !== target.chatId)) {
+          return {ok:false, message:'개인 대화 확인 실패 · 사진을 전송하지 않았습니다.'};
+        }
+        const form = new FormData();
+        form.set('caption', caption);
+        form.set('photo', photo, 'maple-detection.jpg');
+        return this.request('sendPhoto', target, form);
+      } catch {
+        return {ok:false, message:'감지 화면을 캡처하지 못했습니다.'};
+      }
+    });
+  }
+
+  capturePhoto(category, time, {video, imageData, roi, analysisBox, analysisSize}) {
+    let source = video;
+    if (imageData) {
+      source = document.createElement('canvas');
+      source.width = imageData.width;
+      source.height = imageData.height;
+      source.getContext('2d').putImageData(imageData, 0, 0);
+    }
+    const width = imageData?.width || video?.videoWidth;
+    const height = imageData?.height || video?.videoHeight;
+    if (!width || !height) throw Error('frame unavailable');
+    let box;
+    if (imageData) box = {x:0,y:0,width,height};
+    else if (analysisBox && analysisSize) {
+      box = {x:analysisBox.x * width / analysisSize.width, y:analysisBox.y * height / analysisSize.height,
+        width:analysisBox.width * width / analysisSize.width, height:analysisBox.height * height / analysisSize.height};
+    } else if (roi) {
+      box = {x:width*roi.x/100,y:height*roi.y/100,width:width*roi.w/100,height:height*roi.h/100};
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1080;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#17202a';
+    ctx.fillRect(0,0,1080,1080);
+    if (!box) throw Error('missing evidence region');
+    const x = Math.max(0, box.x), y = Math.max(0, box.y);
+    const w = Math.min(width, box.x+box.width)-x, h = Math.min(height, box.y+box.height)-y;
+    if (!(w>0 && h>0 && Number.isFinite(w+h))) throw Error('invalid evidence region');
+    const scale = Math.min(1000/w,900/h);
+    const dw=w*scale, dh=h*scale, dx=(1080-dw)/2, dy=110+(900-dh)/2;
+    ctx.drawImage(source,x,y,w,h,dx,dy,dw,dh);
+    ctx.strokeStyle='#ffd35b'; ctx.lineWidth=4; ctx.strokeRect(dx,dy,dw,dh);
+    ctx.fillStyle='#fff'; ctx.font='32px sans-serif';
+    ctx.fillText(TELEGRAM_ALERT_TEMPLATES[category]?.title || '감지 영역',40,54);
+    ctx.font='24px sans-serif';
+    ctx.fillText(time.toLocaleString('ko-KR',{timeZone:'Asia/Seoul',hour12:false})+' KST',40,1050);
+    return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error('encoding failed')),'image/jpeg',0.89));
   }
 
   async sendVideo(videoBlob, caption) {

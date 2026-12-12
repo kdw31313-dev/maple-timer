@@ -24,7 +24,7 @@ function authorized(header, secret) {
   return difference === 0;
 }
 
-async function telegram(method, text, env) {
+async function telegram(method, text, env, photoForm) {
   const body = new URLSearchParams();
   if (method !== 'getMe') body.set('chat_id', env.TELEGRAM_CHAT_ID);
   if (method === 'sendMessage') {
@@ -34,11 +34,11 @@ async function telegram(method, text, env) {
 
   try {
     const url = new URL('https://api.telegram.org/bot' + env.TELEGRAM_BOT_TOKEN + '/' + method);
-    const sending = method === 'sendMessage';
+    const sending = method === 'sendMessage' || method === 'sendPhoto';
     if (!sending) url.search = body.toString();
     const response = await fetch(url.href, {
       method: sending ? 'POST' : 'GET',
-      ...(sending ? {
+      ...(photoForm ? {body:photoForm} : sending ? {
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify(Object.fromEntries(body)),
       } : {}),
@@ -132,9 +132,31 @@ export default {
       return json({ok:false, relay_error:'unauthorized'}, 401);
     }
     if (!/^\d+:[\w-]+$/.test(env.TELEGRAM_BOT_TOKEN ?? '') ||
-        !/^-\d+$/.test(env.TELEGRAM_CHAT_ID ?? '') ||
-        (env.TELEGRAM_THREAD_ID && !/^[1-9]\d*$/.test(env.TELEGRAM_THREAD_ID))) {
+        !/^[1-9]\d*$/.test(env.TELEGRAM_CHAT_ID ?? '') || env.TELEGRAM_THREAD_ID) {
       return json({ok:false, relay_error:'configuration'}, 503);
+    }
+
+    if (request.headers.get('Content-Type')?.startsWith('multipart/form-data;')) {
+      const bytes = Number(request.headers.get('Content-Length'));
+      if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > 2_000_000) {
+        return json({ok:false, relay_error:'bad_request'}, 413);
+      }
+      let fields;
+      try { fields = await request.formData(); }
+      catch { return json({ok:false, relay_error:'bad_request'}, 400); }
+      const photo = fields.get('photo'), caption = fields.get('caption');
+      if (fields.get('method') !== 'sendPhoto' || !photo?.size || photo.type !== 'image/jpeg' ||
+          typeof caption !== 'string' || !caption.trim() || caption.length > 1024) {
+        return json({ok:false, relay_error:'bad_request'}, 400);
+      }
+      const check = await telegram('getChat', null, env);
+      if (!check.ok) return check;
+      if ((await check.json()).result?.type !== 'private') return json({ok:false, relay_error:'private_chat_required'}, 403);
+      const outgoing = new FormData();
+      outgoing.set('chat_id', env.TELEGRAM_CHAT_ID);
+      outgoing.set('caption', caption);
+      outgoing.set('photo', photo, 'maple-detection.jpg');
+      return telegram('sendPhoto', null, env, outgoing);
     }
 
     let data;

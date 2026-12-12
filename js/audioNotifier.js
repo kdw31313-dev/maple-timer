@@ -78,7 +78,16 @@ class AudioNotifier {
 
     // 3. 📱 텔레그램 메세지 알림 자동 전송 (간결한 문구)
     if (options.telegram !== false && window.telegramNotifier && message) {
-      window.telegramNotifier.sendAlert(message, category);
+      if (category === 'popup' || category === 'rune') {
+        const capture = window.screenCaptureManager;
+        window.telegramNotifier.sendDetectionPhoto(message, category, {
+          video: capture?.videoEl,
+          roi: category === 'rune' ? capture?.runeRoi : undefined,
+          ...options.evidence,
+        });
+      } else {
+        window.telegramNotifier.sendAlert(message, category);
+      }
     }
 
   }

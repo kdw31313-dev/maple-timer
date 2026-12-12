@@ -10,8 +10,8 @@ const relayKey = 'R'.repeat(43);
 const env = {
   MAPLE_RELAY_KEY: relayKey,
   TELEGRAM_BOT_TOKEN: '123:fixture_token',
-  TELEGRAM_CHAT_ID: '-1002468',
-  TELEGRAM_THREAD_ID: '27',
+  TELEGRAM_CHAT_ID: '2468',
+  TELEGRAM_THREAD_ID: undefined,
 };
 
 function browserRequest(body, headers = {}) {
@@ -22,7 +22,7 @@ function browserRequest(body, headers = {}) {
   });
 }
 
-test('relay requires the private key and origin and allows only text and diagnostics', async () => {
+test('relay requires the private key and origin and rejects malformed and unauthenticated requests', async () => {
   for (const [request, status] of [
     [browserRequest({method:'sendMessage',text:'test'},{Authorization:'Bearer wrong'}),401],
     [browserRequest({method:'sendMessage',text:'test'},{Origin:'https://unrelated.example'}),404],
@@ -58,7 +58,7 @@ test('browser test and all detector alerts use the relay and receive the Telegra
       assert.equal(options.method,'GET');
       assert.equal(url.searchParams.get('chat_id'),env.TELEGRAM_CHAT_ID);
       assert.equal(url.searchParams.has('message_thread_id'),false);
-      return Response.json({ok:true,result:{type:'supergroup',is_forum:true}});
+      return Response.json({ok:true,result:{type:'private'}});
     }
     assert.equal(options.method,'POST');
     const body = JSON.parse(options.body);
@@ -66,7 +66,7 @@ test('browser test and all detector alerts use the relay and receive the Telegra
     assert.equal(body.message_thread_id,env.TELEGRAM_THREAD_ID);
     messages.push(body.text);
     return Response.json({ok:true,result:{
-      chat:{id:-1002468},message_id:42,is_topic_message:true,message_thread_id:27,
+      chat:{id:2468},message_id:42,
     }});
   });
 
@@ -82,7 +82,7 @@ test('browser test and all detector alerts use the relay and receive the Telegra
     },
   });
   const testResult = await window.telegramNotifier.sendTestMessage();
-  assert.equal(testResult.messageUrl,'https://t.me/c/2468/27/42');
+  assert.equal(testResult.messageUrl,undefined);
   assert.match(messages[0],/^🔔 알림 전송 테스트/);
   for (const [category,detail,title] of alerts) {
     const result = await window.telegramNotifier.sendAlert(detail,category);
@@ -91,7 +91,7 @@ test('browser test and all detector alerts use the relay and receive the Telegra
     assert.ok(messages.at(-1).includes(detail));
     assert.match(messages.at(-1),/🕒 발생 시각/);
   }
-  assert.deepEqual(calls,['getMe','getChat',...Array(5).fill('sendMessage')]);
+  assert.deepEqual(calls,['getMe','getChat',...Array(5).fill(['getChat','sendMessage']).flat()]);
 });
 
 test('relay controls the destination and marks upstream timeouts as uncertain', async t => {
@@ -106,4 +106,34 @@ test('relay controls the destination and marks upstream timeouts as uncertain', 
   }),env);
   assert.equal(response.status,504);
   assert.equal((await response.json()).relay_error,'telegram_timeout');
+});
+
+test('photo relay uses the verified private destination and ignores client routing fields', async t => {
+  const targets = [];
+  t.mock.method(globalThis, 'fetch', async (address, options) => {
+    const method = new URL(address).pathname.split('/').at(-1);
+    targets.push(method);
+    if (method === 'getChat') return Response.json({ok:true,result:{type:'private',id:2468}});
+    assert.equal(method,'sendPhoto');
+    assert.equal(options.body.get('chat_id'),env.TELEGRAM_CHAT_ID);
+    assert.equal(options.body.has('message_thread_id'),false);
+    assert.equal(options.body.get('photo').type,'image/jpeg');
+    return Response.json({ok:true,result:{message_id:8}});
+  });
+  function photoRequest() {
+    const fields=new FormData();
+    fields.set('method','sendPhoto');
+    fields.set('caption','감지 영역');
+    fields.set('photo',new Blob(['fixture'],{type:'image/jpeg'}),'shot.jpg');
+    fields.set('chat_id','-100123');
+    return new Request(relayUrl,{method:'POST',body:fields,headers:{
+      Origin:site,Authorization:'Bearer '+relayKey,'Content-Length':'1024',
+    }});
+  }
+  const denied=await relay.fetch(photoRequest(),{...env,TELEGRAM_CHAT_ID:'-100123'});
+  assert.equal(denied.ok,false);
+  assert.deepEqual(targets,[]);
+  const sent=await relay.fetch(photoRequest(),env);
+  assert.equal(sent.ok,true);
+  assert.deepEqual(targets,['getChat','sendPhoto']);
 });
