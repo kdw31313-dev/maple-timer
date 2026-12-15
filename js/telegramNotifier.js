@@ -156,7 +156,7 @@ class TelegramNotifier {
       }
     } else {
       if (sending && (!/^[1-9]\d*$/.test(target.chatId) || target.threadId)) {
-        return {ok:false, message:'텔레그램은 개인 대화만 지원합니다. 개인 실행 링크로 연결하세요.'};
+        return {ok:false, message:'텔레그램은 개인 대화만 지원합니다. 텔레그램 연결에서 본인 기기를 등록하세요.'};
       }
       url = new URL('https://api.telegram.org/bot' + target.botToken + '/' + method);
       if (sending) {
@@ -191,7 +191,7 @@ class TelegramNotifier {
     if (relay && data?.relay_error) {
       const errors = {
         private_chat_required: '감지 사진은 개인 대화로만 전송합니다.',
-        unauthorized: '중계 인증 실패. 개인 실행 링크를 다시 열어주세요.',
+        unauthorized: '중계 인증 실패. 이 기기 연결 해제 후 새 코드로 등록하세요.',
         configuration: '중계 서버의 텔레그램 설정을 확인하세요.',
         bad_request: '중계 서버가 요청 형식을 받지 못했습니다.',
         telegram_timeout: '중계 서버에서 Telegram API 응답 시간이 초과됐습니다.',
@@ -207,8 +207,8 @@ class TelegramNotifier {
     const code = data?.error_code ?? response.status;
     const description = String(data?.description ?? '').toLowerCase();
     let message;
-    if (relay && (code === 401 || code === 404)) message = '이 브라우저에 예전 중계 서버 설정이 남아 있습니다. 최신 개인 실행 링크로 연결을 갱신하세요.';
-    else if ((code === 401 || code === 404) && data?.ok === false) message = 'Telegram 봇 인증 실패. 이 브라우저의 연결 설정을 최신 개인 실행 링크로 갱신하세요.';
+    if (relay && (code === 401 || code === 404)) message = '이 브라우저에 예전 중계 서버 설정이 남아 있습니다. 이 기기 연결 해제 후 새 코드로 등록하세요.';
+    else if ((code === 401 || code === 404) && data?.ok === false) message = 'Telegram 봇 인증 실패. 이 기기 연결 해제 후 새 코드로 등록하세요.';
     else if (!data) message = '전송 경로에서 Telegram 응답이 아닌 HTTP ' + code + ' 응답을 받았습니다. 네트워크 경로를 확인하세요.';
     else if (data?.parameters?.migrate_to_chat_id != null) message = '그룹이 변경되었습니다. 새 Chat ID: ' + data.parameters.migrate_to_chat_id;
     else if (code === 403) message = '봇이 차단되었거나 채팅에 보낼 권한이 없습니다. 개인 채팅에서는 봇을 열어 시작을 누르세요.';
@@ -266,7 +266,7 @@ class TelegramNotifier {
     const caption = formatTelegramAlert(text, category, time).slice(0, 1024);
     return this.deliver(text, false, async target => {
       if (!target.relayUrl && (!/^[1-9]\d*$/.test(target.chatId) || target.threadId)) {
-        return {ok:false, message:'감지 사진은 개인 대화로만 보냅니다. 개인 실행 링크를 다시 열어 연결하세요.'};
+        return {ok:false, message:'감지 사진은 개인 대화로만 보냅니다. 텔레그램 연결에서 다시 등록하세요.'};
       }
       try {
         // Freeze the frame before the first network request.
