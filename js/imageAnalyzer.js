@@ -764,7 +764,7 @@ class ImageAnalyzer {
         && !this.runeState.isDetected
         && !this.runeState.cooldownActive
       ) {
-        this.triggerRuneAlert(runeColorPixels);
+        this.triggerRuneAlert(runeColorPixels, candidate, runeImageData);
       }
     } else {
       // 화면 공유 압축이나 순간 이펙트 때문에 한 프레임만 후보가 끊기는 경우에는
@@ -796,7 +796,7 @@ class ImageAnalyzer {
     }
   }
 
-  triggerRuneAlert(pixelCount = 0) {
+  triggerRuneAlert(pixelCount = 0, candidate, imageData) {
     this.runeState.isDetected = true;
     this.runeState.cooldownActive = true;
     this.runeState.normReturnFrames = 0;
@@ -806,7 +806,11 @@ class ImageAnalyzer {
     }
 
     if (window.audioNotifier) {
-      window.audioNotifier.notify('📍 [메이플] 미니맵 보라 룬 출현! 룬을 해제해 주세요.', 'rune');
+      const evidence = candidate && imageData ? {
+        imageData, sampledAt: Date.now(),
+        runeBoxes: [{x:candidate.x, y:candidate.y, width:candidate.width, height:candidate.height}]
+      } : undefined;
+      window.audioNotifier.notify('📍 [메이플] 미니맵 보라 룬 출현! 룬을 해제해 주세요.', 'rune', {evidence});
     }
   }
 

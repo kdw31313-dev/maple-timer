@@ -556,7 +556,7 @@
       if (state.consecutiveCount >= state.REQUIRED_CONSECUTIVE
         && now - state.candidateStableSince >= state.REQUIRED_STABLE_MS
         && !state.isDetected && !state.cooldownActive) {
-        this.triggerRuneAlert(liveCandidate.pixelCount);
+        this.triggerRuneAlert(liveCandidate.pixelCount, liveCandidate, runeImageData);
       }
       this.learnRuneBackgroundCandidates([], runeImageData, [liveCandidate]);
       return;

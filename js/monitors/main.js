@@ -317,7 +317,7 @@ function selectRegion(key) {
   });
 }
 async function analyze(key,video,epoch){const item=config.items[key];if(!item.enabled)return;const capture=cropVideo(video,item.roi);const now=Date.now();let result;
- if(key==='rune'){if(item.mode==='legacy')return;result=await pool.call(key,{type:'detect-v15',...capture,context:{engine:'v15',frameId:'native:'+now,sampledAt:now,roi:capture.roi,sourceSize:capture.sourceSize}});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const active=result.result?.objects?.length>0;setRuneSource('precision',{active,text:active?'룬 발견':'정밀 미니맵 감시 중'});if(stable('rune-model',active)){lastRune=now;emit('rune','미니맵에서 룬이 감지됐어요.',item,{imageData:capture.imageData,sampledAt:now});}else if(!active&&now-Math.max(lastRune,lastLegacyRune)>5000)gate.reset('rune');}
+ if(key==='rune'){if(item.mode==='legacy')return;result=await pool.call(key,{type:'detect-v15',...capture,context:{engine:'v15',frameId:'native:'+now,sampledAt:now,roi:capture.roi,sourceSize:capture.sourceSize}});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const active=result.result?.objects?.length>0;setRuneSource('precision',{active,text:active?'룬 발견':'정밀 미니맵 감시 중'});if(stable('rune-model',active)){lastRune=now;emit('rune','미니맵에서 룬이 감지됐어요.',item,{imageData:capture.imageData,sampledAt:now,runeBoxes:result.result.objects.map(o=>o.roiBox)});}else if(!active&&now-Math.max(lastRune,lastLegacyRune)>5000)gate.reset('rune');}
  if(key==='buff'){if(!item.groups.length){setStatus(key,'감시할 버프 그룹을 선택해주세요.');return;}result=await pool.call(key,{type:'process',imageData:capture.imageData,sourceSize:{width:capture.imageData.width,height:capture.imageData.height},activeGroups:item.groups,buffSlotInputMode:'croppedRoi',sampledAt:now});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const rows=result.bestByGroup||[];let found=0;for(const row of Array.isArray(rows)?rows:Object.values(rows)){if(!row.accepted||!item.groups.includes(row.group))continue;const seconds=row.countdown?.totalSeconds;if(!Number.isFinite(seconds))continue;found++;const id='buff:'+row.group,active=seconds<=item.lead;if(stable(id,active))emit(id,(BUFFS.find(x=>x.id===row.group)?.name||'버프')+' 종료까지 '+seconds+'초',item,{imageData:capture.imageData,sampledAt:now});if(!active)gate.reset(id);}setStatus(key,result.performance?.matcherModelStatus==='loading'?'버프 모델 준비 중':found+'개 버프 시간 인식 · 감시 중');}
  if(key==='exp'){result=await pool.call(key,{type:'process',sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,barStrips:[],candidates:[{label:'manual',regionPixels:capture.roi,imageData:capture.imageData}],includePreview:false});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const state=exp.observe(result.reading,Date.now(),item.stall);if(state.stalled)emit('exp','경험치가 '+state.seconds+'초 동안 오르지 않았어요.',item,{imageData:capture.imageData,sampledAt:now});else gate.reset('exp');setStatus(key,state.ready?'경험치 '+state.value+' · '+state.seconds+'초 유지':'경험치 숫자 판독 대기 · 영역을 확인하세요');}
 }
@@ -340,7 +340,7 @@ window.audioNotifier.notify = (message, category, options) => {
     if (rune.enabled && rune.mode !== 'precision') {
       if (Date.now()-lastLegacyRune>6000 && Date.now()-lastRune>6000) gate.reset('rune');
       lastLegacyRune = Date.now();
-      emit('rune', message, rune);
+      emit('rune', message, rune, options?.evidence);
     }
   } else if (category === 'popup') {
     const popup = config.items.popup;

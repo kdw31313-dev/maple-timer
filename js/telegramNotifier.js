@@ -298,7 +298,7 @@ class TelegramNotifier {
     });
   }
 
-  capturePhoto(category, time, {video, imageData, roi, analysisBox, analysisSize}) {
+  capturePhoto(category, time, {video, imageData, roi, analysisBox, analysisSize, runeBoxes}) {
     let source = video;
     if (imageData) {
       source = document.createElement('canvas');
@@ -330,6 +330,20 @@ class TelegramNotifier {
     const dw=w*scale, dh=h*scale, dx=(1080-dw)/2, dy=110+(900-dh)/2;
     ctx.drawImage(source,x,y,w,h,dx,dy,dw,dh);
     ctx.strokeStyle='#ffd35b'; ctx.lineWidth=4; ctx.strokeRect(dx,dy,dw,dh);
+    // 감지한 미니맵을 출력용 캔버스에 복사한 후 그린다. 가장자리에서는 여백까지 테두리를 넓힌다.
+    if (category === 'rune' && imageData && Array.isArray(runeBoxes)) {
+      for (const hit of runeBoxes) {
+        if (!hit || ![hit.x,hit.y,hit.width,hit.height].every(Number.isFinite)) continue;
+        const left = Math.max(0,hit.x), top = Math.max(0,hit.y);
+        const right = Math.min(width,hit.x+hit.width), bottom = Math.min(height,hit.y+hit.height);
+        if (right<=left || bottom<=top) continue;
+        const pad = Math.max(14,Math.min(24,Math.max(right-left,bottom-top)*scale*0.22));
+        const rect = [dx+left*scale-pad, dy+top*scale-pad,
+          (right-left)*scale+2*pad, (bottom-top)*scale+2*pad];
+        ctx.strokeStyle='#230505'; ctx.lineWidth=13; ctx.strokeRect(...rect);
+        ctx.strokeStyle='#ff2020'; ctx.lineWidth=9; ctx.strokeRect(...rect);
+      }
+    }
     ctx.fillStyle='#fff'; ctx.font='32px sans-serif';
     ctx.fillText(TELEGRAM_ALERT_TEMPLATES[category]?.title || '감지 영역',40,54);
     ctx.font='24px sans-serif';

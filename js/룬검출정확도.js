@@ -489,7 +489,7 @@
     ) {
       state.startupRuneAlerted = true;
       state.startupRuneAlertLearningFrame = state.backgroundLearningFrames;
-      analyzerInstance.triggerRuneAlert(candidate.pixelCount);
+      analyzerInstance.triggerRuneAlert(candidate.pixelCount, candidate, imageData);
     }
     return startupCandidates;
   };
