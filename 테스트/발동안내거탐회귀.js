@@ -630,7 +630,7 @@ try {
 const 분석알림모형 = global.audioNotifier;
 const 텔레그램전송 = [];
 global.telegramNotifier = {
-  sendAlert(message, category) { 텔레그램전송.push({ message, category }); }
+  sendDetectionPhoto(message, category) { 텔레그램전송.push({ message, category }); }
 };
 delete require.cache[require.resolve(path.join(프로젝트, 'js/audioNotifier.js'))];
 require(path.join(프로젝트, 'js/audioNotifier.js'));

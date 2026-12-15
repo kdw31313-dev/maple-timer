@@ -174,7 +174,7 @@ try {
     assert.equal(알림목록.length, 1, '12프레임(마지막 2프레임 양성)에서 1회 알림이 울려야 합니다.');
     assert.equal(분석기.popupState.preAlertHistory.length, 8, '직전 프레임 이력은 최대 8장으로 제한되어야 합니다.');
     const ev = 알림목록[0].options.evidence;
-    assert.equal(ev.detectorVersion, '2026-12-09.2');
+    assert.equal(ev.detectorVersion, '2026-12-15.1');
     assert.equal(ev.templateEvidence, 'shape-panel-layout');
     assert.equal(ev.consecutiveCount, 2);
     assert.equal(ev.requiredConsecutive, 2);

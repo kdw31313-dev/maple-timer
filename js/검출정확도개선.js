@@ -111,6 +111,14 @@
     ), 0);
   };
 
+  // 전투 장면의 가로 윤곽은 다섯 줄로 잡혀도 문장 폭에 비해 행간이 좁다.
+  // 색이 바뀌거나 일부 가린 프레임을 허용하되 한 번은 분리된 글자 줄을 확인한다.
+  const hasSeparatedText = ({match}) => {
+    if (match.structuralEvidence !== 'floating-activation-text') return false;
+    const {meanLineGap, meanLowerSpan} = match.structure || {};
+    return !Number.isFinite(meanLineGap) || meanLineGap >= meanLowerSpan * 0.12;
+  };
+
   const isStrongWarmFloatingCandidate = (match) => {
     if (match?.structuralEvidence !== 'floating-activation-text') return false;
     const structure = match.structure;
@@ -738,7 +746,14 @@
           && sameFloatingCandidate(previousFloating, match)
           ? recentFloating
           : [];
-        state.recentPopupEvidence.push({ seenAt: now, match: copyMatch(match) });
+        // 다른 영상 프레임에 같은 정지 물체가 남아 있어도 이동 증거를 중복해서 세지 않는다.
+        const previousBox = popupEvidenceBox(previousFloating);
+        const box = popupEvidenceBox(match);
+        const unchanged = state.recentPopupEvidence.length > 0
+          && previousBox.x === box.x && previousBox.y === box.y
+          && previousBox.width === box.width && previousBox.height === box.height
+          && floatingProfileDistance(previousFloating, match) === 0;
+        if (!unchanged) state.recentPopupEvidence.push({ seenAt: now, match: copyMatch(match) });
       } else {
         state.recentPopupEvidence = [];
       }
@@ -773,9 +788,7 @@
         // 실제 안내는 색이 계속 변하므로 따뜻한 색 횟수를 늘리지 않는다.
         // 대신 직전 후보와의 5줄 잉크 비율 비교를 sameFloatingCandidate에서
         // 반드시 통과시켜 MISS·콤보 숫자·몬스터 윤곽의 형태 변화를 차단한다.
-        && state.recentPopupEvidence.some((entry) => (
-          entry.match?.structuralEvidence === 'floating-activation-text'
-        ));
+        && state.recentPopupEvidence.some(hasSeparatedText);
       const candidateConfirmed = isFloatingActivation
         ? confirmedWithinWindow
         : state.consecutiveCount >= requiredConsecutive;
@@ -830,7 +843,7 @@
             data: new Uint8ClampedArray(entry.data)
           }));
         this.triggerPopupStructureAlert(alertType, {evidence:{
-          detectorVersion:'2026-12-09.2',
+          detectorVersion:'2026-12-15.1',
           type:alertType,
           detectedType:match.detectedType || alertType,
           templateEvidence:match.templateEvidence || null,
