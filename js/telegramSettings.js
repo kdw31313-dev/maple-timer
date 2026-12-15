@@ -10,6 +10,10 @@ async function bindTelegramSettings() {
   const detectorTest = document.getElementById('btn-telegram-detectors-test');
   const autoSummary = document.getElementById('telegram-auto-summary');
   const messageLink = document.getElementById('telegram-message-link');
+  const setup = document.getElementById('telegram-pair');
+  const unpair = document.getElementById('telegram-disconnect');
+  const connection = document.getElementById('telegram-device');
+  const code = document.getElementById('telegram-code');
   if (!notifier || !toggle || !status || !test) return;
 
   const show = (message, ok = false, messageUrl) => {
@@ -26,11 +30,14 @@ async function bindTelegramSettings() {
     let connected = true;
     try { notifier.getTarget(); }
     catch { connected = false; }
+    if (connection) connection.textContent = connected ? '이 브라우저에 등록됨' : '미연결';
+    if (unpair) unpair.hidden = !connected;
+    if (setup) setup.hidden = connected;
     toggle.checked = connected && Boolean(notifier.config.enabled);
     toggle.disabled = test.disabled = !connected;
     show(message ?? (connected
       ? (toggle.checked ? '설정 저장됨 · 테스트로 수신 확인' : '자동 알림 꺼짐')
-      : '개인 실행 링크를 열면 알림 설정을 불러옵니다.'), ok);
+      : '텔레그램 연결에서 본인 기기를 한 번 등록하세요.'), ok);
     refreshAutomatic();
   };
 
@@ -45,7 +52,7 @@ async function bindTelegramSettings() {
     autoSummary.textContent = !connected ? '이 기기의 연결 설정이 필요합니다.'
       : !notifier.config.enabled ? '자동 전송 꺼짐 · 연결 테스트만 전송됩니다.'
       : '자동 전송 설정 · ' + Object.entries(monitors?.config.items || {}).map(([key,item]) =>
-          names[key] + (item.telegram ? ' 켜짐' : ' 꺼짐')).join(' / ');
+          names[key] + (!item.enabled ? ' 감시 꺼짐' : item.telegram ? ' 켜짐' : ' 전송 꺼짐')).join(' / ');
   }
   enableAll?.addEventListener('click', () => {
     notifier.saveConfig({ enabled: true });
@@ -89,6 +96,33 @@ async function bindTelegramSettings() {
   });
 
   let connecting = false;
+  unpair?.addEventListener('click', () => {
+    const cleared = notifier.disconnect();
+    refresh(cleared ? '이 브라우저의 연결을 해제했습니다.' : '저장소 접근 실패 · 이 사이트의 데이터를 직접 지워 주세요.');
+  });
+  setup?.querySelector('form')?.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (connecting) return;
+    const input = code.value.trim().toLowerCase();
+    code.value = '';
+    if (!/^[a-f0-9]{20}$/.test(input)) return show('텔레그램에서 발급한 20자 코드를 입력하세요.');
+    connecting = true;
+    show('일회용 코드 확인 중…');
+    const base = 'https://maple-timer-telegram.kdw31313.workers.dev';
+    try {
+      const response = await fetch(base + '/pair', {method:'POST', body:input, cache:'no-store',
+        credentials:'omit', redirect:'error', referrerPolicy:'no-referrer', signal:AbortSignal.timeout(12000)});
+      if (response.status === 403) return show('사용했거나 만료된 코드입니다. 텔레그램에서 다시 발급하세요.');
+      if (!response.ok) throw Error();
+      const result = await response.json();
+      if (!result.ok || !/^[A-Za-z0-9_-]{43}$/.test(result.relayKey)) throw Error();
+      const saved = notifier.saveConfig({botToken:'',chatId:'',threadId:'',relayUrl:base+'/telegram',
+        relayKey:result.relayKey,enabled:true});
+      setup.open = false;
+      refresh(saved ? '등록 완료 · 다음부터 일반 주소로 열어 주세요.' : '임시 연결 · 이 탭에서만 사용할 수 있습니다.', true);
+    } catch { show('코드 확인 실패 · 네트워크를 확인하고 새 코드를 발급하세요.'); }
+    finally { connecting = false; }
+  });
   async function connectFromLink() {
     if (connecting || !new URLSearchParams(location.hash.slice(1)).has('telegram-key')) return;
     connecting = true;

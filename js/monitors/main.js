@@ -1,4 +1,4 @@
-import { bindPopupRecording } from './popup-recording.js?v=20261209-review1';
+import { bindPopupReview } from './popup-review.js?v=20261215-2';
 import { pickRegion } from './region-picker.js?v=20261103-zoom';
 import { LABELS, BUFFS, KEY, loadConfig, saveConfig, ExperienceTracker, AlertGate } from './state.js?v=20261103-rows';
 import { WorkerPool, cropVideo } from './workers.js?v=20261103-rows';
@@ -323,7 +323,8 @@ async function analyze(key,video,epoch){const item=config.items[key];if(!item.en
 }
 async function tick(){try{const manager=window.screenCaptureManager,video=manager?.videoEl;const live=manager?.isStreaming&&video?.readyState>=2;if(!live){if(streaming){generation++;pool.close();gate.reset();exp.reset();hits.clear();resetRuneSources();for(const key in LABELS)setStatus(key,config.items[key].enabled?'화면 공유 대기':'감시 꺼짐');}streaming=false;return;}streaming=true;const epoch=generation;for(const key of ['rune','buff','exp']){if(!config.items[key].enabled){setStatus(key,'감시 꺼짐');continue;}if(Date.now()<(errors.get(key)||0))continue;try{await analyze(key,video,epoch);}catch(error){errors.set(key,Date.now()+10000);setStatus(key,'감지 오류 · '+error.message);}if(epoch!==generation)break;}}finally{setTimeout(tick,500);}}
 const captureManager = window.screenCaptureManager;
-const popupRecording = bindPopupRecording(document.getElementById('popup-recording'));
+const popupRecording = bindPopupReview(document.getElementById('popup-recording'), captureManager,
+  () => config.items.popup.enabled);
 captureManager.getMonitorRegions = () => Object.entries(config.items)
   .filter(([, item]) => item.enabled && item.roi)
   .map(([key, item]) => ({ roi: item.roi, color: colors[key], label: LABELS[key] }));
@@ -344,7 +345,10 @@ window.audioNotifier.notify = (message, category, options) => {
   } else if (category === 'popup') {
     const popup = config.items.popup;
     if (!popup.enabled) return;
-    if (!options?.repeat) popupRecording.record(captureManager.mediaStream, captureManager.videoEl, options?.evidence);
+    if (!options?.repeat) {
+      const evidence = popupRecording.record(captureManager.mediaStream, captureManager.videoEl, options?.evidence);
+      options = {...options, evidence:evidence || options?.evidence};
+    }
     notify('popup', message, popup, options);
     setTimeout(() => { if (popup.enabled && captureManager.isStreaming) play(popup, 'popup'); }, 400);
   } else {

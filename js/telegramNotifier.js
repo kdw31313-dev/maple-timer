@@ -30,6 +30,41 @@ function telegramMessageUrl(message) {
   return 'https://t.me/c/' + chatId + '/' + topic + messageId;
 }
 
+// 판정에 필요한 수치만 남긴다. 전체 영상·대화·원본 프레임은 넣지 않는다.
+async function attachPopupReview(form, target, evidence) {
+  const id = evidence.reviewId || crypto.randomUUID().replaceAll('-', '').slice(0,24);
+  const rows = (evidence.triggerTrail || []).slice(-8).filter(f => f.verified && f.box).map(f => {
+    const b = f.box, s = f.structure || {};
+    const kind = f.structuralEvidence === 'floating-activation-text' ? 1
+      : f.structuralEvidence === 'floating-activation-layout' ? 2 : 0;
+    return [f.offsetFromAlertMs,kind,b.x,b.y,b.width,b.height,...(s.bandCounts || s.clusterCounts || []).slice(0,5),
+      s.meanLineGap,s.meanLowerSpan,s.lowerBandUniformity,s.topToLowerCountRatio,s.topSpan,s.horizontalWarmRatio]
+      .map(n => Number.isFinite(n) ? n : null);
+  });
+  const caption = form.get('caption').slice(0,230);
+  const version = String(evidence.detectorVersion || '').replace(/[^.\d-]/g,'').slice(0,16);
+  const prefix = caption + '\n사건 ' + id + '\n';
+  const details = () => '감지 근거 ' + version + '\n' + JSON.stringify(rows);
+  while (prefix.length + details().length > 1024 && rows.length) rows.shift();
+  const full = prefix + details();
+  form.set('caption',full);
+  form.set('caption_entities',JSON.stringify([{type:'expandable_blockquote',offset:prefix.length,length:full.length-prefix.length}]));
+  if (target.relayUrl) {
+    form.set('reviewId',id);
+    return;
+  }
+  const encoder = new TextEncoder();
+  const secret = await crypto.subtle.importKey('raw',encoder.encode(target.botToken),
+    {name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const signature = new Uint8Array(await crypto.subtle.sign('HMAC',secret,
+    encoder.encode('mt1:' + target.chatId + ':' + full)));
+  const tag = Array.from(signature.slice(0,12),x => x.toString(16).padStart(2,'0')).join('');
+  const buttons = ['실제 거탐','오탐','애매함'].map((text,i) => ({
+    text, callback_data:'mt1:' + id + ':' + i + ':' + tag
+  }));
+  form.set('reply_markup',JSON.stringify({inline_keyboard:[buttons]}));
+}
+
 /** Send alerts through the configured relay or directly to Telegram. */
 class TelegramNotifier {
   constructor() {
@@ -47,6 +82,16 @@ class TelegramNotifier {
     this.config = { ...this.config, ...settings };
     try { const raw = JSON.stringify(this.config); localStorage.setItem(this.storageKey, raw); this.storedConfig = raw; return true; }
     catch { return false; }
+  }
+
+  disconnect() {
+    this.config = {...this.defaults};
+    this.sent.clear();
+    try {
+      localStorage.removeItem(this.storageKey);
+      this.storedConfig = null;
+      return true;
+    } catch { return false; }
   }
 
   syncSavedConfig() {
@@ -140,7 +185,7 @@ class TelegramNotifier {
     const data = await response.json().catch(() => null);
     if (response.ok && data?.ok === true) {
       return sending
-        ? { ok: true, message: '텔레그램 전송 성공', messageUrl: telegramMessageUrl(data.result) }
+        ? { ok: true, message: '텔레그램 전송 성공', messageUrl: telegramMessageUrl(data.result), watch:data.watch }
         : { ok: true, data: data.result };
     }
     if (relay && data?.relay_error) {
@@ -183,7 +228,7 @@ class TelegramNotifier {
     if (!this.config.enabled && !force) return this.report({ ok: false, skipped: true, reason: 'disabled', message: '자동 텔레그램 알림이 꺼져 있습니다. 자동 알림 모두 켜기를 눌러주세요.' });
     let target;
     try { target = this.getTarget(); }
-    catch (error) { return this.report({ ok: false, message: error.message }); }
+    catch (error) { return this.report({ ok: false, message: force ? error.message : '미연결 · 텔레그램 연결을 눌러 이 브라우저를 등록하세요.' }); }
     const destination = target.relayUrl || (target.chatId + ':' + target.threadId);
     const key = destination + ':' + text;
     const now = Date.now();
@@ -225,7 +270,7 @@ class TelegramNotifier {
       }
       try {
         // Freeze the frame before the first network request.
-        const photo = await this.capturePhoto(category, time, evidence);
+        const photo = await (evidence.snapshot || this.capturePhoto(category, time, evidence));
         const chat = await this.request('getChat', target);
         if (!chat.ok) return chat;
         if (chat.data?.type !== 'private' || (!target.relayUrl && String(chat.data.id) !== target.chatId)) {
@@ -234,7 +279,19 @@ class TelegramNotifier {
         const form = new FormData();
         form.set('caption', caption);
         form.set('photo', photo, 'maple-detection.jpg');
-        return this.request('sendPhoto', target, form);
+        if (category === 'popup' && globalThis.crypto?.subtle) {
+          await attachPopupReview(form, target, evidence);
+        }
+        this.syncSavedConfig();
+        if (!this.config.enabled || this.config.botToken !== (target.botToken || '') ||
+            this.config.chatId !== (target.chatId || '') || this.config.relayKey !== (target.relayKey || '')) {
+          return {ok:false, skipped:true, message:'연결 설정이 바뀌어 사진 전송을 중지했습니다.'};
+        }
+        const result = await this.request('sendPhoto', target, form);
+        if (result.ok && target.relayUrl && result.watch) {
+          try { evidence.watch?.(target.relayUrl,result.watch); } catch { /* 사진은 이미 전송했다. */ }
+        }
+        return result;
       } catch {
         return {ok:false, message:'감지 화면을 캡처하지 못했습니다.'};
       }

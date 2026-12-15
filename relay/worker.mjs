@@ -1,4 +1,6 @@
 const PAGE_ORIGIN = 'https://kdw31313-dev.github.io';
+import {validDevice,attachButtons,watchTicket} from './pair.mjs';
+export {Pairing} from './pair.mjs';
 const METHODS = new Set(['getMe', 'getChat', 'sendMessage']);
 const MAX_REQUEST_BYTES = 25_000;
 
@@ -112,7 +114,30 @@ async function telegram(method, text, env, photoForm) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname !== '/telegram' || url.search || request.headers.get('Origin') !== PAGE_ORIGIN) {
+    const auth=request.headers.get('Authorization');
+    if(url.pathname==='/watch' && request.headers.get('Origin')===PAGE_ORIGIN &&
+       request.headers.get('Upgrade')==='websocket' && !url.search && env.PAIRS){
+      const protocol=request.headers.get('Sec-WebSocket-Protocol')||'';
+      const match=/^mt1\.([a-f0-9]{24})\.(\d{13})\.([a-f0-9]{32})$/.exec(protocol);
+      if(!match || +match[2]<=Date.now() || protocol!==await watchTicket(env,match[1],+match[2]))return json({ok:false},403);
+      const stub=env.PAIRS.get(env.PAIRS.idFromName('owner'));
+      const connection=await stub.fetch('https://internal/watch',{headers:{Upgrade:'websocket','X-Event':match[1]}});
+      return new Response(null,{status:101,webSocket:connection.webSocket,headers:{'Sec-WebSocket-Protocol':protocol}});
+    }
+    if(url.pathname==='/unsure' && request.method==='POST' && env.PAIRS &&
+       authorized(auth,env.ISSUER_SECRET) && request.headers.get('Content-Length')==='24'){
+      const id=await request.text();
+      if(!/^[a-f0-9]{24}$/.test(id))return json({ok:false},400);
+      const stub=env.PAIRS.get(env.PAIRS.idFromName('owner'));
+      return stub.fetch('https://internal/unsure',{method:'POST',headers:{'X-Event':id}});
+    }
+    if (url.pathname==='/issue' && !url.search && request.method==='POST' &&
+        env.PAIRS && authorized(auth,env.ISSUER_SECRET)) {
+      const stub=env.PAIRS.get(env.PAIRS.idFromName('owner'));
+      const result=await stub.fetch('https://internal/issue',{method:'POST'});
+      return json(await result.json(),result.status);
+    }
+    if (!['/telegram','/pair'].includes(url.pathname) || url.search || request.headers.get('Origin') !== PAGE_ORIGIN) {
       return new Response(null, {status:404});
     }
     if (request.method === 'OPTIONS') {
@@ -128,7 +153,15 @@ export default {
       });
     }
     if (request.method !== 'POST') return json({ok:false, relay_error:'bad_request'}, 405);
-    if (!authorized(request.headers.get('Authorization'), env.MAPLE_RELAY_KEY)) {
+    if (url.pathname==='/pair') {
+      if(!env.PAIRS || Number(request.headers.get('Content-Length'))!==20) return json({ok:false},400);
+      const code=await request.text();
+      if(!/^[a-f0-9]{20}$/.test(code))return json({ok:false},400);
+      const stub=env.PAIRS.get(env.PAIRS.idFromName('owner'));
+      const result=await stub.fetch('https://internal/pair',{method:'POST',body:code});
+      return json(await result.json(),result.status);
+    }
+    if (!authorized(auth, env.MAPLE_RELAY_KEY) && !await validDevice(auth,env)) {
       return json({ok:false, relay_error:'unauthorized'}, 401);
     }
     if (!/^\d+:[\w-]+$/.test(env.TELEGRAM_BOT_TOKEN ?? '') ||
@@ -144,7 +177,8 @@ export default {
       let fields;
       try { fields = await request.formData(); }
       catch { return json({ok:false, relay_error:'bad_request'}, 400); }
-      const photo = fields.get('photo'), caption = fields.get('caption');
+      const photo = fields.get('photo'), rawCaption = fields.get('caption');
+      const caption = typeof rawCaption === 'string' ? rawCaption.replace(/\r\n?/g,'\n') : null;
       if (fields.get('method') !== 'sendPhoto' || !photo?.size || photo.type !== 'image/jpeg' ||
           typeof caption !== 'string' || !caption.trim() || caption.length > 1024) {
         return json({ok:false, relay_error:'bad_request'}, 400);
@@ -156,7 +190,15 @@ export default {
       outgoing.set('chat_id', env.TELEGRAM_CHAT_ID);
       outgoing.set('caption', caption);
       outgoing.set('photo', photo, 'maple-detection.jpg');
-      return telegram('sendPhoto', null, env, outgoing);
+      const id=fields.get('reviewId');
+      if (/^[a-f0-9]{24}$/.test(id) && caption.includes('\n사건 '+id+'\n감지 근거 ')) {
+        await attachButtons(outgoing,env,id,caption);
+      }
+      const result=await telegram('sendPhoto', null, env, outgoing);
+      if(result.ok && env.PAIRS && outgoing.has('reply_markup')){
+        return json({ok:true,watch:await watchTicket(env,id)});
+      }
+      return result;
     }
 
     let data;

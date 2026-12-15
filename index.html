@@ -81,21 +81,32 @@
           <label><input type="checkbox" id="toggle-tts-voice"> 한국어 음성 안내</label>
           <label><input type="checkbox" id="toggle-visual-flash"> 화면 깜빡임</label>
         </div>
-        <div id="popup-recording" class="monitor-telegram" aria-label="거탐 녹화">
-          <strong>거탐 녹화</strong>
-          <label><input type="checkbox" data-record-enabled disabled> 감지 시 20초 녹화</label>
-          <button type="button" class="btn btn-small btn-secondary" data-record-folder disabled>바탕화면 폴더 선택</button>
-          <button type="button" class="btn btn-small btn-secondary" data-record-reauthorize hidden>저장 권한 다시 허용</button>
-          <button type="button" class="btn btn-small btn-secondary" data-record-download hidden>최근 영상 다운로드</button>
-          <div data-evidence-links></div>
-          <figure data-alert-preview hidden style="width:min(100%,640px);margin:0">
-            <figcaption>최근 거탐 알림 순간</figcaption>
-            <canvas style="width:100%;height:auto"></canvas>
-          </figure>
-          <span class="status-pill" data-record-status role="status">녹화 설정 확인 중</span>
+        <div id="popup-recording" class="monitor-telegram" aria-label="거탐 확인">
+          <strong>거탐 확인</strong>
+          <button type="button" class="btn btn-small btn-primary" data-missed disabled>놓쳤어요 · 직전 10초 보관</button>
+          <button type="button" class="btn btn-small btn-secondary" data-unsure disabled>애매함 · 전후 3초 보관</button>
+          <button type="button" class="btn btn-small btn-secondary" data-photo disabled>최근 첫 사진 저장</button>
+          <span data-review-status role="status">게임 창 공유 중에만 최근 10초를 임시로 유지합니다. 영상은 선택할 때만 이 브라우저에 보관합니다.</span>
+          <details>
+            <summary>최근 감지 사진과 이 기기의 보관함</summary>
+            <img data-preview hidden style="max-width:min(420px,100%)" alt="최초 거탐 감지 영역">
+            <div data-clips></div>
+            <canvas data-playback hidden style="max-width:100%"></canvas>
+          </details>
         </div>
         <div class="monitor-telegram" aria-label="텔레그램 알림">
           <strong>텔레그램</strong>
+          <span id="telegram-device" role="status"></span>
+          <details id="telegram-pair" hidden>
+            <summary class="btn btn-small btn-secondary">텔레그램 연결</summary>
+            <form autocomplete="off">
+              <p>본인과 봇의 개인 대화에서 ‘연결 코드 받기’를 누르세요. 5분 안에 이 브라우저에 한 번 입력하세요.</p>
+              <p>등록하면 감시 중인 항목의 감지 영역 사진이 전송됩니다. 본인 기기에서만 연결하세요.</p>
+              <label>일회용 코드 <input id="telegram-code" type="password" required maxlength="24" autocomplete="one-time-code"></label>
+              <button class="btn btn-small btn-primary" type="submit">이 브라우저 등록</button>
+            </form>
+          </details>
+          <button id="telegram-disconnect" class="btn btn-small btn-secondary" type="button" hidden>이 기기 연결 해제</button>
           <span class="status-pill" id="telegram-status-pill" role="status">설정 확인 중</span>
           <a id="telegram-message-link" target="_blank" rel="noopener noreferrer" hidden>텔레그램에서 메시지 열기</a>
           <button id="btn-telegram-test" type="button" class="btn btn-small btn-secondary" disabled>테스트 메시지 전송</button>
@@ -149,7 +160,7 @@
 
   <!-- 스크립트 불러오기 모듈 -->
   <script src="js/storage.js?v=20260812-3"></script>
-  <script src="js/telegramNotifier.js?v=20261212-private-photo"></script><script type="module" src="js/telegramSettings.js?v=20261212-private-photo"></script>
+  <script src="js/telegramNotifier.js?v=20261215-2"></script><script type="module" src="js/telegramSettings.js?v=20261215-2"></script>
   <script src="js/audioNotifier.js?v=20261212-private-photo"></script>
   <script src="js/거탐인식기기준.js?v=20260818-1"></script>
   <script src="js/버프인식기기준.js?v=20260917-1"></script>
@@ -159,9 +170,9 @@
   <script src="js/검출정확도개선.js?v=20261215-1"></script>
   <script src="js/룬검출정확도.js?v=20261007-1"></script>
   <script src="js/거탐검출정확도.js?v=20261209-highlight"></script>
-  <script src="js/screenCapture.js?v=20261209-review1"></script>
+  <script src="js/screenCapture.js?v=20261215-2"></script>
   <script src="js/pipController.js?v=20261209-review1"></script>
   <script src="js/app.js?v=20261209-review1"></script>
-  <script type="module" src="js/monitors/main.js?v=20261212-private-photo"></script>
+  <script type="module" src="js/monitors/main.js?v=20261215-2"></script>
 </body>
 </html>
