@@ -17,6 +17,35 @@
   const POPUP_EVENT_MAX_MS = 120000;
   const POPUP_STATUS_CLEAR_MISSES = 6;
   const POPUP_PRE_ALERT_HISTORY_LIMIT = 8;
+  // 검증된 유형별 보정. 감지 시점에 남기는 숫자만 사용하고, 정보가 없으면 통과시킨다.
+  const reviewRules = [];
+  function reviewFeatures(trail) {
+    const [a,b]=trail.filter(f=>f.verified && f.box).slice(-2);
+    if(!a||!b)return null;
+    const kind=f=>f.structuralEvidence||f.templateEvidence||'other';
+    const k=kind(b);
+    if(kind(a)!==k || ![a,b].every(f=>[f.box.x,f.box.y,f.box.width,f.box.height].every(Number.isFinite)&&f.box.width>0&&f.box.height>0))return null;
+    const w=b.box.width,h=b.box.height,s=b.structure||{},c=b.colorEvidence||{};
+    const bands=f=>f.structure?.bandCounts||f.structure?.clusterCounts||[];
+    const counts=bands(b),prev=bands(a);
+    const valid=v=>v.length===5&&v.every(x=>Number.isFinite(x)&&x>=0)&&v.some(x=>x>0);
+    const total=v=>v.reduce((n,x)=>n+x,0);
+    const gap=Number.isFinite(s.meanLineGap)&&s.meanLowerSpan>0?s.meanLineGap/s.meanLowerSpan:null;
+    const drift=Math.hypot((b.box.x-a.box.x)/w,(b.box.y-a.box.y)/h);
+    const values=[drift,w/h,Math.abs(Math.log((w*h)/(a.box.width*a.box.height))),
+      valid(counts)?total(counts)/(w*h):null,
+      valid(counts)&&valid(prev)?counts.reduce((v,x,i)=>v+Math.abs(x/total(counts)-prev[i]/total(prev)),0):null,
+      gap,s.lowerBandUniformity,s.topToLowerCountRatio,s.horizontalWarmRatio,
+      s.edge15,s.edge25,s.blueInteriorRatio,s.purpleInteriorRatio,s.polarityConsistency,
+      s.tintRatio,s.colorScore,s.combinedScore,s.horizontalYellowRatio,s.structuralStrength,
+      b.normalizedScore,c.dark,c.bright,c.red,c.cyan,c.blue,c.green,c.pink,c.yellow,c.neutral,b.confidence];
+    return {kind:k,values:values.map(v=>Number.isFinite(v)?Math.round(v*1000)/1000:null)};
+  }
+  function reviewReject(features,rules) {
+    return !!features && rules.some(([kind,conditions])=>features.kind===kind && conditions.length>=2 &&
+      conditions.every(([i,lo,hi])=>Number.isFinite(features.values[i])&&features.values[i]>=lo&&features.values[i]<=hi));
+  }
+  // 끝: 유형별 보정
 
   const roundMetric = (value, digits = 3) => (
     Number.isFinite(value) ? Number(value.toFixed(digits)) : null
@@ -793,7 +822,7 @@
         ? confirmedWithinWindow
         : state.consecutiveCount >= requiredConsecutive;
 
-      if (candidateConfirmed && !state.isDetected && !state.cooldownActive
+      if (candidateConfirmed && (!reviewRules.length || !reviewReject(reviewFeatures(state.preAlertHistory),reviewRules)) && !state.isDetected && !state.cooldownActive
         && !state.popupEventActive) {
         const alertType = match.detectedType || match.type;
         state.lastAlertAt = now;
@@ -843,7 +872,7 @@
             data: new Uint8ClampedArray(entry.data)
           }));
         this.triggerPopupStructureAlert(alertType, {evidence:{
-          detectorVersion:'2026-12-15.1',
+          detectorVersion:'2026-12-16.1',
           type:alertType,
           detectedType:match.detectedType || alertType,
           templateEvidence:match.templateEvidence || null,

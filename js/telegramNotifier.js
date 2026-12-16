@@ -35,11 +35,14 @@ async function attachPopupReview(form, target, evidence) {
   const id = evidence.reviewId || crypto.randomUUID().replaceAll('-', '').slice(0,24);
   const rows = (evidence.triggerTrail || []).slice(-8).filter(f => f.verified && f.box).map(f => {
     const b = f.box, s = f.structure || {};
-    const kind = f.structuralEvidence === 'floating-activation-text' ? 1
-      : f.structuralEvidence === 'floating-activation-layout' ? 2 : 0;
-    return [f.offsetFromAlertMs,kind,b.x,b.y,b.width,b.height,...(s.bandCounts || s.clusterCounts || []).slice(0,5),
-      s.meanLineGap,s.meanLowerSpan,s.lowerBandUniformity,s.topToLowerCountRatio,s.topSpan,s.horizontalWarmRatio]
-      .map(n => Number.isFinite(n) ? n : null);
+    const kind = Math.max(0,["other","floating-activation-text","floating-activation-layout","activation-banner","click-instruction-panel","circular-click-game","mushroom-color-layout","shape-panel-layout","blue-panel-layout","number-overlay-layout","floating-activation-tracking"].indexOf(f.structuralEvidence||f.templateEvidence));
+    const bands=s.bandCounts||s.clusterCounts||[];
+    const row=[f.offsetFromAlertMs,kind,b.x,b.y,b.width,b.height,...Array.from({length:5},(_,i)=>bands[i]),
+      s.meanLineGap,s.meanLowerSpan,s.lowerBandUniformity,s.topToLowerCountRatio,s.topSpan,s.horizontalWarmRatio,
+      s.edge15,s.edge25,s.blueInteriorRatio,s.purpleInteriorRatio,s.polarityConsistency,s.tintRatio,s.colorScore,s.combinedScore,s.horizontalYellowRatio,s.structuralStrength,f.normalizedScore,
+      f.colorEvidence?.dark,f.colorEvidence?.bright,f.colorEvidence?.red,f.colorEvidence?.cyan,f.colorEvidence?.blue,f.colorEvidence?.green,f.colorEvidence?.pink,f.colorEvidence?.yellow,f.colorEvidence?.neutral,f.confidence].map(v=>Number.isFinite(v)?v:null);
+    while(row.length>17 && row.at(-1)===null)row.pop();
+    return row;
   });
   const caption = form.get('caption').slice(0,230);
   const version = String(evidence.detectorVersion || '').replace(/[^.\d-]/g,'').slice(0,16);
