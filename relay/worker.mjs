@@ -1,5 +1,6 @@
 const PAGE_ORIGIN = 'https://kdw31313-dev.github.io';
 import {validDevice,attachButtons,watchTicket} from './pair.mjs';
+import {mini,ownerProof} from './mini.mjs';
 export {Pairing} from './pair.mjs';
 const METHODS = new Set(['getMe', 'getChat', 'sendMessage']);
 const MAX_REQUEST_BYTES = 25_000;
@@ -115,6 +116,15 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const auth=request.headers.get('Authorization');
+    if(url.pathname==='/connect' && !url.search && request.method==='GET')return mini();
+    if(url.pathname==='/mini-issue' && !url.search && request.method==='POST'){
+      if(!env.PAIRS||request.headers.get('Origin')!==url.origin||!(Number(request.headers.get('Content-Length'))<=8192))return json({ok:false},403);
+      const proof=await ownerProof(await request.text(),env);
+      if(!proof)return json({ok:false},403);
+      const stub=env.PAIRS.get(env.PAIRS.idFromName('owner'));
+      const result=await stub.fetch('https://internal/issue',{method:'POST',headers:{'X-Proof':proof}});
+      return new Response(result.body,{status:result.status,headers:{'Cache-Control':'no-store','Content-Type':'application/json'}});
+    }
     if(url.pathname==='/watch' && request.headers.get('Origin')===PAGE_ORIGIN &&
        request.headers.get('Upgrade')==='websocket' && !url.search && env.PAIRS){
       const protocol=request.headers.get('Sec-WebSocket-Protocol')||'';

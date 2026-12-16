@@ -33,6 +33,7 @@ export class Pairing {
   async alarm() {
     const entry=await this.state.storage.get('pending');
     if (entry && entry.until<=Date.now()) await this.state.storage.delete('pending');
+    await this.state.storage.delete('proofs');
   }
   webSocketClose(ws,code) { ws.close(code===1000?1000:1001); }
   webSocketError(ws) { ws.close(1011); }
@@ -51,6 +52,12 @@ export class Pairing {
       return Response.json({ok:true});
     }
     if (new URL(request.url).pathname==='/issue') {
+      const proof=request.headers.get('X-Proof');
+      if(proof){
+        const seen=(await this.state.storage.get('proofs')||[]).filter(x=>x.until>Date.now());
+        if(seen.length>=30||seen.some(x=>x.proof===proof))return Response.json({ok:false},{status:403});
+        await this.state.storage.put('proofs',[...seen,{proof,until:Date.now()+150000}]);
+      }
       const code=hex(crypto.getRandomValues(new Uint8Array(10)));
       const until=Date.now()+300000;
       const digest=hex(await sign(this.env.DEVICE_SECRET,'code:'+code));
