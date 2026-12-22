@@ -159,8 +159,14 @@
       if (!items.length) { h += `<div class="left-group"><h4>${label}<span>스케줄러 미등록</span></h4></div>`; continue; }
       const left = items.filter((t) => t.state !== "done"), done = items.filter((t) => t.state === "done");
       doneAll = doneAll.concat(done.map((t) => ({ ...t, label, kind })));
-      const extra = kind === "boss" && label === "주간 보스" && hw.boss.limit != null ? ` · 처치 ${esc(hw.boss.clear)}/${esc(hw.boss.limit)}${hw.boss.clear != null && hw.boss.clear >= hw.boss.limit ? " 제한 다 채움" : ""}` : "";
-      h += `<div class="left-group"><h4>${label}<span>남음 ${left.length} / ${items.length}${extra}</span></h4>
+      if (label === "주간 보스") {
+        const wb = C.weeklyBoss(hw);
+        const sub = wb.left ? `남음 ${wb.left}${wb.limit != null ? ` · 처치 ${esc(wb.clear)}/${esc(wb.limit)}` : ""}` : esc(C.bossText(wb));
+        h += `<div class="left-group"><h4>${label}<span>${sub}</span></h4>
+          ${wb.left ? `<div class="chips">${leftChips(left, kind)}</div>` : `<div class="alldone">다 했어요</div>`}</div>`;
+        continue;
+      }
+      h += `<div class="left-group"><h4>${label}<span>남음 ${left.length} / ${items.length}</span></h4>
         ${left.length ? `<div class="chips">${leftChips(left, kind)}</div>` : `<div class="alldone">다 했어요</div>`}</div>`;
     }
     if (doneAll.length) h += `<details class="fold"><summary>끝낸 것 ${doneAll.length}개</summary><div class="chips">${doneAll.map((t) => `<span class="chip done">${esc(t.kind === "boss" ? t.name + " " + t.diffName : cleanTask(t.name))}</span>`).join("")}</div></details>`;
@@ -173,9 +179,9 @@
   function boardCard(c) {
     const b = c.basic && c.basic.data;
     const k = C.boardCounts(c.sched && c.sched.data);
-    const cell = (label, x, cap) => `<div>${label}${!x ? `<b class="na">미등록</b>` : cap && x.left ? `<b class="ok" title="이번 주 처치 제한을 다 채움">제한</b>` : x.left ? `<b>${x.left}</b>` : `<b class="ok">끝</b>`}</div>`;
+    const cell = (label, x, sub) => `<div>${label}${!x ? `<b class="na">미등록</b>` : x.left ? `<b>${x.left}</b>` : `<b class="ok">끝</b>`}${sub ? `<small>${esc(sub)}</small>` : ""}</div>`;
     const body = k.missing ? `<div class="unreg">자료 없음</div>` : !k.registered ? `<div class="unreg">등록 안 됨</div>`
-      : `<div class="ct">${cell("일일", k.daily)}${cell("주간", k.weekly)}${cell("보스", k.boss, k.capped)}</div>`;
+      : `<div class="ct">${cell("일일", k.daily)}${cell("주간", k.weekly)}${cell("보스", k.boss, k.boss && !k.boss.left && k.boss.limit != null ? `${k.boss.clear}/${k.boss.limit}` : "")}</div>${k.monthly && k.monthly.left ? `<div class="mon">월간 보스 ${k.monthly.left}개 남음</div>` : ""}`;
     return `<button class="bc${state.boardOpen === c.id ? " open" : ""}" data-board="${esc(c.id)}" aria-expanded="${state.boardOpen === c.id}">
       <span class="pt">${b && b.image ? img(b.image, "") : ""}<span class="fb"${b && b.image ? " hidden" : ""}>${esc(nameOf(c))}</span></span>
       <span class="nm">${esc(nameOf(c))}<small>레벨 ${v(levelOf(c))}</small></span>${body}</button>`;
@@ -238,7 +244,7 @@
     const unpaidCard = `<section class="card a-unpaid"><div class="sec-h"><h3>안 받은 판매 대금</h3>${s && s.at ? `<span class="when">${esc(C.kstText(s.at))}</span>` : ""}</div>${unpaid}</section>`;
     const k = C.boardCounts(c.sched && c.sched.data);
     const mine = k.missing ? "숙제 자료 없음" : !k.registered ? "스케줄러 등록 안 됨"
-      : [k.daily && `일일 ${k.daily.left ? k.daily.left + "개 남음" : "끝"}`, k.weekly && `주간 ${k.weekly.left ? k.weekly.left + "개 남음" : "끝"}`, k.boss && `보스 ${k.boss.left ? k.boss.left + "개 남음" : "끝"}`].filter(Boolean).join(" · ");
+      : [k.daily && `일일 ${k.daily.left ? k.daily.left + "개 남음" : "끝"}`, k.weekly && `주간 ${k.weekly.left ? k.weekly.left + "개 남음" : "끝"}`, k.boss && `주간 보스 ${C.bossText(k.boss)}`, k.monthly && k.monthly.left && `월간 보스 ${k.monthly.left}개 남음`].filter(Boolean).join(" · ");
     const head = `<section class="card a-hero">${heroHtml(c)}<p class="note">${esc(mine)} <button class="more" data-go="todo">숙제 자세히</button></p></section>`;
     return `<div class="home">${head}${boardHtml()}${money}${aucCard}${unpaidCard}</div>`;
   }
@@ -310,9 +316,10 @@
       chars().map((x) => {
         const hw = C.homework(x.sched && x.sched.data);
         const cell = (s) => (!s ? dash : s.items.length ? (s.done === s.items.length ? `<span class="good">끝</span>` : `${s.items.length - s.done}<span class="dim"> 남음</span>`) : '<span class="dim">미등록</span>');
-        const bl = hw ? hw.boss.weekly.filter((b) => !b.done).length : null;
-        const boss = !hw ? dash : !hw.boss.weekly.length ? '<span class="dim">미등록</span>' : bl ? `${bl}<span class="dim"> 남음</span>` : `<span class="good">끝</span>`;
-        return `<tr data-sel="${esc(x.id)}" class="${x.id === (c && c.id) ? "sel" : ""}"><td>${esc(nameOf(x))}<div class="lines">레벨 ${esc(levelOf(x))} · ${esc(worldOf(x))}</div></td><td class="n">${cell(hw && hw.daily)}</td><td class="n">${cell(hw && hw.weekly)}</td><td class="n">${boss}</td><td class="hide-s">${when(x.sched, H.hourly)}</td></tr>`;
+        const wb = C.weeklyBoss(hw), mb = C.monthlyBoss(hw);
+        const boss = !hw ? dash : !wb ? '<span class="dim">미등록</span>' : wb.left ? `${wb.left}<span class="dim"> 남음</span>` : `<span class="good">${esc(C.bossText(wb))}</span>`;
+        const mon = mb && mb.left ? `<div class="lines">월간 ${mb.left} 남음</div>` : "";
+        return `<tr data-sel="${esc(x.id)}" class="${x.id === (c && c.id) ? "sel" : ""}"><td>${esc(nameOf(x))}<div class="lines">레벨 ${esc(levelOf(x))} · ${esc(worldOf(x))}</div></td><td class="n">${cell(hw && hw.daily)}</td><td class="n">${cell(hw && hw.weekly)}</td><td class="n">${boss}${mon}</td><td class="hide-s">${when(x.sched, H.hourly)}</td></tr>`;
       }).join(""));
     h += `<p class="note">게임 스케줄러에 등록한 것만 세요. 일일은 매일 0시, 주간은 목요일 0시에 새로 시작해요. 줄을 누르면 그 캐릭터를 봐요</p>`;
     return h;

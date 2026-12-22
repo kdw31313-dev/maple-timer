@@ -79,17 +79,38 @@
     };
   }
 
-  // 한눈에 보기 칸: 남은 일일·주간·보스(주간+월간). 등록이 없으면 null(= '등록 안 됨', 완료로 보이지 않게)
+  // 주간 보스 판단(모든 화면이 이 함수 하나를 쓴다).
+  // 처치 제한(예: 12/12)을 채웠으면 남은 보스가 등록돼 있어도 '끝'(left 0, capped true).
+  // 못 채웠으면 남은 수 = min(제한 − 처치, 등록됐지만 아직 안 잡은 주간 보스 수). 제한 값이 없으면 등록된 남은 수.
+  // 등록된 주간 보스가 없고 처치 기록도 없으면 null(= 미등록).
+  function weeklyBoss(hw) {
+    if (!hw) return null;
+    const list = hw.boss.weekly, clear = hw.boss.clear, limit = hw.boss.limit;
+    if (!list.length && !(clear > 0)) return null;
+    const undone = list.filter((b) => !b.done).length;
+    const capped = limit != null && clear != null && limit > 0 && clear >= limit;
+    const left = capped ? 0 : limit != null && clear != null ? Math.max(0, Math.min(limit - clear, undone)) : undone;
+    return { total: list.length, undone, left, clear, limit, capped };
+  }
+  // 월간 보스: 등록된 것 중 안 잡은 수. 없으면 null
+  function monthlyBoss(hw) {
+    if (!hw || !hw.boss.monthly.length) return null;
+    return { total: hw.boss.monthly.length, left: hw.boss.monthly.filter((b) => !b.done).length };
+  }
+  // 보스 상태 짧은 글: "끝 12/12", "3개 남음", "끝"
+  function bossText(wb) {
+    if (!wb) return null;
+    if (wb.left) return `${wb.left}개 남음`;
+    return wb.limit != null && wb.clear != null ? `끝 ${wb.clear}/${wb.limit}` : "끝";
+  }
+  // 한눈에 보기 칸: 남은 일일·주간·주간 보스·월간 보스. 등록이 없으면 null(= '등록 안 됨', 완료로 보이지 않게)
   function boardCounts(sched) {
     const hw = homework(sched);
     if (!hw) return { missing: true };
-    const bosses = hw.boss.weekly.concat(hw.boss.monthly);
-    const part = (items, leftOf) => (items.length ? { total: items.length, left: leftOf(items) } : null);
-    const daily = part(hw.daily.items, (a) => a.filter((t) => t.state !== "done").length);
-    const weekly = part(hw.weekly.items, (a) => a.filter((t) => t.state !== "done").length);
-    const boss = part(bosses, (a) => a.filter((b) => !b.done).length);
-    const capped = hw.boss.limit != null && hw.boss.clear != null && hw.boss.clear >= hw.boss.limit;
-    return { missing: false, daily, weekly, boss, capped, registered: !!(daily || weekly || boss) };
+    const part = (items) => (items.length ? { total: items.length, left: items.filter((t) => t.state !== "done").length } : null);
+    const daily = part(hw.daily.items), weekly = part(hw.weekly.items);
+    const boss = weeklyBoss(hw), monthly = monthlyBoss(hw);
+    return { missing: false, daily, weekly, boss, monthly, capped: !!(boss && boss.capped), registered: !!(daily || weekly || boss || monthly) };
   }
   // 기본 순서: 숙제·보스를 등록한 캐릭터 먼저, 그다음 레벨 높은 순. 최대 n명.
   function boardDefault(list, n) {
@@ -163,6 +184,6 @@
     const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u;
   }
 
-  const api = { DIFF, CYCLE, korStat, meso, power, freshness, agoText, kstText, taskState, homework, boardCounts, boardDefault, boardPick, priceIndex, bossIncome, splitUpload, keyFromHash, b64urlToBytes, isReboot, isChallengers };
+  const api = { DIFF, CYCLE, korStat, meso, power, freshness, agoText, kstText, taskState, homework, weeklyBoss, monthlyBoss, bossText, boardCounts, boardDefault, boardPick, priceIndex, bossIncome, splitUpload, keyFromHash, b64urlToBytes, isReboot, isChallengers };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.BookCalc = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
