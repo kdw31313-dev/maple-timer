@@ -281,3 +281,14 @@ ul.plain{list-style:none;font-size:14px}ul.plain li{padding:6px 0;border-top:1px
   .card{padding:14px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+/* 경험치 계산 */
+.xp-ctl b{font-size:17px;font-weight:600;color:var(--t1)}
+.xp-qs{display:flex;flex-wrap:wrap;gap:6px 14px;margin:4px 0 10px}
+.xp-q,.xp-e{display:inline-flex;align-items:center;gap:6px;font-size:14px;min-height:32px}
+.xp-q small,.xp-e small,.xp-chk small{color:var(--t3);font-size:12px}
+.xp-q.off{color:var(--t3)}
+.xp-e select{margin-left:2px}
+.xp-chk{display:flex;align-items:center;gap:8px;font-size:14px;min-height:32px;margin:2px 0}
+p.sub{margin:4px 0 2px;font-size:13px;color:var(--t2);font-weight:600}
+button.mini{font:inherit;font-size:12px;padding:3px 8px;border-radius:6px;border:1px solid var(--line);background:var(--s2);color:var(--t1);cursor:pointer;margin-left:4px}
+@media (max-width:560px){.seg button{padding:8px 9px;font-size:13px}}

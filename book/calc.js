@@ -459,7 +459,139 @@
     return { actual, predicted, error: predicted == null ? null : actual - predicted, diffs };
   }
 
+  // ---------- 경험치 계산 ----------
+  // 콘텐츠 1번에 오르는 경험치 %는 exp-data.json(메이플로드 수치, 공식 값이 있으면 공식 먼저)에서 읽는다.
+  // 레벨이 오르면 같은 경험치라도 %가 줄어드는데, 레벨 사이 필요 경험치 비율은 성장의 비약(259) 값의 비율로 구한다.
+  const EXP_MIN = 260, EXP_MAX = 300;
+  const AQ = ["yeoro", "chewchew", "lacheln", "arcana", "morass", "esfera", "moonbridge", "maze", "limen"];
+  const GQ = ["cernium", "arcs", "odium", "dowonkyung", "arteria", "carcion", "tallahart", "geardrak", "ultima"];
+  const EPIC = ["high_mountain", "angler_company", "nightmare_paradise", "aurum_regis"];
+  function expLevel(data, L) {
+    if (!data || !data.levels) return null;
+    const base = data.levels[L]; if (!base) return null;
+    const off = data.official && data.official[L];
+    if (!off) return base;
+    const m = JSON.parse(JSON.stringify(base));
+    for (const [g, o] of Object.entries(off)) { if (o && typeof o === "object" && m[g] && typeof m[g] === "object") Object.assign(m[g], o); else m[g] = o; }
+    return m;
+  }
+  // 레벨 a의 1%가 레벨 b에서 몇 %인지(레벨 b가 더 높으면 1보다 작다)
+  function reqRatio(data, a, b) {
+    if (a === b) return 1;
+    const x = expLevel(data, a), y = expLevel(data, b);
+    const ea = x && x.elixir && x.elixir.e259, eb = y && y.elixir && y.elixir.e259;
+    return ea > 0 && eb > 0 ? eb / ea : null;
+  }
+  const pos = (x) => (typeof x === "number" && x > 0 ? x : 0);
+  // 하루에 오르는 % (그 레벨 기준). plan: { aq:[], gq:[], auto, mpRuns, mpMode, epic:{key:"1배"}, mpx, aqw, huntPct, huntH, huntLv, addPct }
+  function expDay(data, L, plan, dow) {
+    const x = expLevel(data, L); if (!x) return null;
+    const p = plan || {};
+    const parts = { quest: 0, mp: 0, weekly: 0, hunt: 0 };
+    const pick = (list, have, chosen) => list.filter((k) => pos(have && have[k]) && (chosen.includes(k) || (p.auto && p.newAt && !(p.newAt[k] <= (p.fromLv || 0)))));
+    const aq = pick(AQ, x.aq, p.aq || []), gq = pick(GQ, x.gq, p.gq || []);
+    for (const k of aq) parts.quest += x.aq[k];
+    for (const k of gq) parts.quest += x.gq[k];
+    const runs = Math.max(0, Number(p.mpRuns) || 0);
+    if (runs) {
+      const best = Math.max(0, ...Object.values(x.mp || {}).map(pos));
+      const mm = (data.mult && data.mult.mp) || { normal: 1, sunday: 1.5, special: 4 };
+      const f = p.mpMode === "special" ? mm.special : p.mpMode === "sunday" && dow === 0 ? mm.sunday : 1;
+      parts.mp = runs * best * f;
+    }
+    let wk = 0;
+    const em = (data.mult && data.mult.epic) || { "1배": 1, "4배": 5, "8배": 9 };
+    for (const [k, m] of Object.entries(p.epic || {})) wk += pos(x.epic && x.epic[k]) * (em[m] || 1);
+    if (p.mpx) wk += pos(x.mpx);
+    if (p.aqw) for (const k of AQ) wk += pos(x.aqw && x.aqw[k]);
+    parts.weekly = wk / 7;
+    const h = Math.max(0, Number(p.huntH) || 0), hp = Math.max(0, Number(p.huntPct) || 0);
+    if (h && hp) {
+      const r = reqRatio(data, p.huntLv || L, L);
+      if (r != null) parts.hunt = h * hp * r * (1 + Math.max(0, Number(p.addPct) || 0) / 100);
+    }
+    return { total: parts.quest + parts.mp + parts.weekly + parts.hunt, parts, aq, gq };
+  }
+  // 새 지역 퀘스트가 처음 열리는 레벨(데이터에서 값이 처음 생기는 레벨)
+  function expUnlocks(data) {
+    const at = {};
+    for (let L = EXP_MIN; L < EXP_MAX; L++) {
+      const x = expLevel(data, L); if (!x) continue;
+      for (const k of AQ) if (pos(x.aq && x.aq[k]) && at[k] == null) at[k] = L;
+      for (const k of GQ) if (pos(x.gq && x.gq[k]) && at[k] == null) at[k] = L;
+    }
+    return at;
+  }
+  // 버닝: 260~284 사이에서 레벨이 오를 때 더 오르는 레벨 수(끝나는 날이 지나면 안 씀)
+  function burnExtra(burn, L, date) {
+    if (!burn || !burn.on) return 0;
+    if (burn.end && date > burn.end) return 0;
+    const from = burn.from || 260, to = burn.to || 284;
+    return L >= from && L < to ? Math.max(0, Number(burn.extra) || 1) : 0;
+  }
+  // 하루씩 더해 목표 레벨까지 며칠 걸리는지. perDayFixed가 있으면 그 레벨 기준 하루 %를 레벨에 맞춰 줄여 쓴다.
+  function expDays(data, start, target, plan, opt) {
+    const o = opt || {};
+    let L = Number(start.level), rate = Number(start.rate) || 0;
+    const T = Math.min(EXP_MAX, Number(target));
+    if (!(L >= EXP_MIN && L < EXP_MAX) || !(T > L)) return { why: L >= EXP_MAX ? "300레벨부터는 수치가 없어요" : L < EXP_MIN ? "260레벨 아래는 수치를 아직 안 담았어요" : "목표 레벨이 지금보다 높아야 해요" };
+    const t0 = Date.parse((o.today || new Date().toISOString().slice(0, 10)) + "T00:00:00Z");
+    const path = [];
+    for (let d = 1; d <= 3650; d++) {
+      const date = new Date(t0 + d * 864e5).toISOString().slice(0, 10);
+      const dow = new Date(t0 + d * 864e5).getUTCDay();
+      let g;
+      if (o.fixed) { const r = reqRatio(data, o.fixed.level, L); g = r == null ? 0 : o.fixed.perDay * r; }
+      else { const day = expDay(data, L, plan, dow); g = day ? day.total : 0; }
+      if (!(g > 0)) return { why: d === 1 ? "하루에 오르는 경험치가 0이에요" : `${L}레벨 수치가 없어 더 못 셌어요` };
+      rate += g;
+      while (rate >= 100 && L < T) {
+        const nl = Math.min(T, L + 1 + burnExtra(o.burn, L, date));
+        const r = reqRatio(data, L, nl);
+        rate = (rate - 100) * (r == null ? 0 : r);
+        L = nl;
+      }
+      path.push([date, L, rate]);
+      if (L >= T) return { days: d, date, path };
+    }
+    return { why: "10년 넘게 걸려 세지 않았어요" };
+  }
+  // 한 가지 콘텐츠만 반복할 때 목표까지 몇 번(레벨이 오르면 그 레벨 값으로 바꿔 센다)
+  function expRuns(data, start, target, valueAt) {
+    let L = Number(start.level), rate = Number(start.rate) || 0, n = 0;
+    const T = Math.min(EXP_MAX, Number(target));
+    while (L < T) {
+      const lx = expLevel(data, L); if (!lx) return null;
+      const v = valueAt(lx, L);
+      if (!(v > 0)) return null;
+      const need = Math.ceil((100 - rate) / v - 1e-9);
+      if (need > 1e7) return null;
+      n += need; rate = rate + need * v - 100;
+      const r = reqRatio(data, L, L + 1); rate = rate * (r == null ? 0 : r); L += 1;
+    }
+    return n;
+  }
+  // 스케줄러에 등록한 숙제를 경험치 계산 고르기로 바꾼다.
+  function expFromSched(data, sched) {
+    const names = (data && data.names) || {};
+    const d = (sched && sched.daily) || [], w = (sched && sched.weekly) || [];
+    const reg = (list) => list.filter((t) => t && t.reg).map((t) => String(t.name || ""));
+    const dn = reg(d), wn = reg(w);
+    const has = (list, k) => names[k] && list.some((n) => n.includes(names[k]));
+    const plan = { aq: AQ.filter((k) => has(dn, k)), gq: GQ.filter((k) => has(dn, k)), epic: {}, mpRuns: 0, mpx: false, aqw: false };
+    if (dn.some((n) => n.includes("몬스터파크"))) plan.mpRuns = 7;
+    for (const k of EPIC) if (has(wn, k)) plan.epic[k] = "1배";
+    if (wn.some((n) => n.includes("익스트림"))) plan.mpx = true;
+    plan.fromSched = dn.length + wn.length > 0;
+    return plan;
+  }
+  // 날짜가 지난 이벤트는 저절로 뺀다.
+  function liveEvents(list, today) {
+    return (list || []).filter((e) => e && (!e.start || e.start <= today) && (!e.end || e.end >= today));
+  }
+
   const api = { DIFF, CYCLE, korStat, meso, power, freshness, agoText, kstText, taskState, homework, weeklyBoss, monthlyBoss, bossText, boardCounts, boardDefault, boardPick, priceIndex, bossIncome, splitUpload, keyFromHash, b64urlToBytes, isReboot, isChallengers,
-    BOSS_DEF, DEF_DEFAULT, LINES, dealIndex, critMul, defMul, specChange, specLines, SET_RULES, setOf, parseSetText, setStep, potSum, condPot, swapEstimate, isSeedRing, dayDiff, nextLevel, splitRuns, battleStats, battleCompare };
+    BOSS_DEF, DEF_DEFAULT, LINES, dealIndex, critMul, defMul, specChange, specLines, SET_RULES, setOf, parseSetText, setStep, potSum, condPot, swapEstimate, isSeedRing, dayDiff, nextLevel, splitRuns, battleStats, battleCompare,
+    EXP_MIN, EXP_MAX, AQ, GQ, EPIC, expLevel, reqRatio, expDay, expUnlocks, burnExtra, expDays, expRuns, expFromSched, liveEvents };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.BookCalc = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
