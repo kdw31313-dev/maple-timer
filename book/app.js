@@ -3,9 +3,9 @@
   "use strict";
   const C = window.BookCalc;
   const OWNER = "kdw31313-dev", REPO = "maple-timer", BR = "book-data", FILE = "book.enc.json";
-  const LS = { key: "maplebook.k", party: "maplebook.party", ui: "maplebook.ui", board: "maplebook.board" };
+  const LS = { key: "maplebook.k", party: "maplebook.party", ui: "maplebook.ui", board: "maplebook.board", spec: "maplebook.spec" };
   const H = { hourly: 4.5, daily: 30, auction: 13, notice: 8 };
-  const TABS = ["home", "char", "todo", "money", "auction", "log", "news"];
+  const TABS = ["home", "char", "todo", "money", "auction", "grow", "news"];
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const dash = '<span class="dim" title="자료 없음">–</span>';
@@ -16,7 +16,7 @@
     clear() { try { Object.keys(localStorage).filter((k) => k.startsWith("maplebook.")).forEach((k) => localStorage.removeItem(k)); } catch {} },
   };
   // 첫 화면은 늘 요약. 고른 캐릭터만 기억한다.
-  const state = { data: null, prices: null, sel: null, tab: "home", party: {}, slot: null };
+  const state = { data: null, prices: null, sel: null, tab: "home", party: {}, slot: null, sub: "spec" };
   try { state.party = JSON.parse(store.get(LS.party) || "{}") || {}; } catch { state.party = {}; }
   try { const u = JSON.parse(store.get(LS.ui) || "{}"); if (u.sel) state.sel = u.sel; } catch {}
 
@@ -121,7 +121,7 @@
     if (!TABS.includes(state.tab)) state.tab = "home";
     for (const b of document.querySelectorAll(".tabs button")) { const on = b.dataset.tab === state.tab; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); }
     for (const p of document.querySelectorAll(".panel")) p.hidden = p.id !== "tab-" + state.tab;
-    const fn = { home: renderHome, char: renderChar, todo: renderTodo, money: renderMoney, auction: renderAuction, log: renderLog, news: renderNews }[state.tab];
+    const fn = { home: renderHome, char: renderChar, todo: renderTodo, money: renderMoney, auction: renderAuction, grow: renderGrow, news: renderNews }[state.tab];
     $("#tab-" + state.tab).innerHTML = fn ? fn() : "";
     if (state.tab === "money") updateSplit();
     store.set(LS.ui, JSON.stringify({ tab: state.tab, sel: state.sel }));
@@ -410,7 +410,7 @@
     return h + `</section>`;
   }
 
-  // ---------- 5. 큐브·스타포스 ----------
+  // ---------- 5. 큐브·스타포스 (성장 탭의 '강화 기록') ----------
   function renderLog() {
     const hs = state.data.history || {};
     const opt = (arr) => arr.map((o) => `<div class="lines">${esc(C.korStat(o))}</div>`).join("");
@@ -430,7 +430,172 @@
     return h;
   }
 
-  // ---------- 6. 공지·이벤트 ----------
+
+  // ---------- 6. 성장: 스펙업 · 연무장 · 성장 기록 · 강화 기록 ----------
+  const SUBS = [["spec", "스펙업"], ["battle", "연무장"], ["growth", "성장 기록"], ["enh", "강화 기록"]];
+  const pct = (x, d) => (x == null || !isFinite(x) ? "–" : (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(d == null ? 2 : d) + "%");
+  function specPrefs() { let p = {}; try { p = JSON.parse(store.get(LS.spec) || "{}") || {}; } catch {} return { def: Number(p.def) > 0 ? Number(p.def) : C.DEF_DEFAULT, sizes: p.sizes || {} }; }
+  function saveSpecPrefs(p) { store.set(LS.spec, JSON.stringify(p)); }
+  function partIndex() {
+    const m = new Map();
+    for (const c of chars()) for (const e of (c.equip && c.equip.data) || []) if (e.name && e.part && !m.has(e.name)) m.set(e.name, e.part);
+    return m;
+  }
+  function renderGrow() {
+    if (!SUBS.some(([k]) => k === state.sub)) state.sub = "spec";
+    const nav = `<div class="seg" role="tablist">${SUBS.map(([k, l]) => `<button role="tab" data-sub="${k}" class="${state.sub === k ? "on" : ""}" aria-selected="${state.sub === k}">${l}</button>`).join("")}</div>`;
+    const body = { spec: renderSpec, battle: renderBattle, growth: renderGrowth, enh: renderLog }[state.sub]();
+    return nav + body;
+  }
+
+  // 스펙업 효율
+  function renderSpec() {
+    const c = selChar(); if (!c) return `<p class="dim">고를 캐릭터가 없어요.</p>`;
+    const sp = c.spec, s = sp && sp.data;
+    let h = `<div class="sec-h"><h2>${esc(nameOf(c))} <span class="when">${esc(classOf(c) || "")}</span></h2>${sp ? when(sp, H.daily) : ""}</div>`;
+    if (!sp) return h + `<p class="dim">스펙업 자료가 아직 없어요. 내 PC가 하루 한 번 받아 와요</p>`;
+    if (!s) return h + `<p class="dim">자료 없음</p>`;
+    if (!s.ok) return h + `<section class="card"><p><b>아직 계산 못 함</b></p><p class="note">${esc(s.why || "")}</p></section>`;
+    const pf = specPrefs();
+    const def = pf.def;
+    const defOpts = C.BOSS_DEF.map((d) => `<option value="${d.v}"${d.v === def ? " selected" : ""}>${esc(d.label)}</option>`).join("") + (C.BOSS_DEF.some((d) => d.v === def) ? "" : `<option value="${def}" selected>${def}% · 직접 입력</option>`);
+    h += `<div class="calc spec-ctl"><label>보스 방어율<select id="sp-def">${defOpts}<option value="custom">직접 입력</option></select></label>
+      <label class="hide-if" ${C.BOSS_DEF.some((d) => d.v === def) ? "hidden" : ""} id="sp-def-c-wrap">직접 입력(%)<input id="sp-def-c" type="number" min="0" max="1000" inputmode="numeric" value="${def}"></label></div>
+      <p class="note">기본 300%는 검은 마법사 방어율이에요. 넥슨 조회가 보스 방어율을 주지 않아 널리 알려진 값을 써요</p>`;
+    const r = C.specLines(s, def, pf.sizes);
+    if (r.blocked) return h + `<p class="warn">이 방어율은 지금 방어율 무시로 뚫지 못해요(딜 0). 방어율을 낮춰 보세요</p>`;
+    const top = r.rows[0];
+    h += `<section class="card"><h3>한 줄 올리면 보스 딜이 얼마나 오를까</h3>
+      ${top ? `<p class="lead">지금은 <b>${esc(top.label)} ${esc(top.size)}${esc(top.unit)}</b>가 가장 효율이 좋아요</p>` : ""}
+      <div class="tw"><table class="spec"><thead><tr><th>한 줄</th><th class="n">크기</th><th class="n">보스 딜</th><th class="bar-c" aria-hidden="true"></th></tr></thead><tbody>
+      ${r.rows.map((x) => { const w = top && top.lo > 0 ? Math.max(2, Math.min(100, (x.lo / top.lo) * 100)) : 0;
+        return `<tr><td class="lb">${esc(x.label)}<div class="lines why">${esc(x.why)}</div></td><td class="n"><input class="lsize" type="number" min="1" step="1" inputmode="decimal" data-lsize="${x.key}" value="${esc(x.size)}" aria-label="${esc(x.label)} 크기">${esc(x.unit)}</td>
+        <td class="n"><b>${esc(pct(x.lo))}</b>${x.exact ? "" : `<div class="lines">많게 보면 ${esc(pct(x.hi))}</div>`}</td><td class="bar-c"><i style="width:${w.toFixed(1)}%"></i></td></tr>`; }).join("")}
+      </tbody></table></div>
+      <p class="note">크기를 바꾸면 이 기기에 저장돼요. 주스탯·공/마 줄은 공식 자료로 다 알 수 없는 몫(헥사 스탯·직업 기술 등)이 있어 적게 본 값 기준으로 줄 세우고, 많게 본 값을 아래에 적었어요</p></section>`;
+    h += specSwapHtml(c, s, def);
+    const st = s.stat, mp = s.mainParts;
+    const kor = (k) => C.korStat(k);
+    h += `<details class="fold"><summary>계산에 쓴 값</summary><div class="kv">
+      <div><span>주스탯 ${esc(kor(s.main))}</span><b>${v(st.main != null ? st.main.toLocaleString("ko-KR") : null)}</b></div>
+      <div><span>부스탯 ${esc(s.sub.map(kor).join("+"))}</span><b>${v(st.sub != null ? st.sub.toLocaleString("ko-KR") : null)}</b></div>
+      <div><span>${esc(s.att)}</span><b>${v(st.att)}</b></div><div><span>데미지</span><b>${v(st.dmg)}%</b></div><div><span>보스 데미지</span><b>${v(st.boss)}%</b></div>
+      <div><span>방어율 무시</span><b>${v(st.ign)}%</b></div><div><span>크리티컬 데미지</span><b>${v(st.cd)}%</b></div><div><span>크리티컬 확률</span><b>${v(st.cr)}%</b></div><div><span>최종 데미지</span><b>${v(st.fd)}%</b></div>
+      <div><span>%가 붙는 몫</span><b>${v(mp.B.toLocaleString("ko-KR"))}</b></div><div><span>장비 % 합</span><b>${v(mp.pct)}%</b></div><div><span>%가 안 붙는 몫</span><b>${v(mp.U.toLocaleString("ko-KR"))}</b></div><div><span>모르는 몫</span><b>${v(mp.R != null ? mp.R.toLocaleString("ko-KR") : null)}</b></div>
+      </div><p class="note">보스 딜 = (주스탯×4 + 부스탯) × ${esc(s.att)} × (1 + 데미지 + 보스 데미지) × 크리티컬(1 + 35% + 크뎀) × (1 − 방어율 × (1 − 방무)) × (1 + 최종 데미지). 주·부스탯은 넥슨 스탯공격력으로 검산했어요(${esc(s.how)}).
+      ${s.notes && s.notes.length ? esc(s.notes.join(" · ")) : ""} 넣지 않은 것: 헥사 스탯 값, 직업 기술의 %, 무기 숙련도, 스킬 퍼센트(비율이라 빠짐)</p></details>`;
+    // 메이플 스카우터 분석 칸(scouter.js)이 들어갈 자리: 우리 계산 바로 아래에서 나란히 비교
+    h += `<div id="tab-growth" class="sc-mount"></div>`;
+    return h;
+  }
+  function specSwapHtml(c, s, def) {
+    const a = state.data.auction;
+    let h = `<section class="card" style="margin-top:12px"><h3>감시 매물로 바꾸면</h3>`;
+    if (!a || a.error || !a.rows) return h + `<p class="dim">옥션 감시 자료를 읽지 못했어요</p></section>`;
+    if (!C.isChallengers(worldOf(c))) return h + `<p class="muted">옥션 감시는 챌린저스 월드 기준이라 챌린저스 월드 캐릭터에서만 계산해요</p></section>`;
+    const icons = iconIndex();
+    const opts = { def, setTable: state.data.setTable || {}, partIndex: partIndex(), level: levelOf(c) };
+    const rows = a.rows.filter((r) => !r.listingOnly).map((r) => ({ r, e: C.swapEstimate(s, c.equip && c.equip.data, r, opts) }));
+    if (!rows.some((x) => x.r.cond)) return h + `<p class="dim">감시 조건 자료가 아직 없어요. 다음 갱신 뒤에 보여요</p></section>`;
+    const ok = rows.filter((x) => x.e.state === "est").sort((p, q) => (q.e.per1e8Lo ?? -1e9) - (p.e.per1e8Lo ?? -1e9));
+    const no = rows.filter((x) => x.e.state !== "est");
+    h += `<p class="note" style="margin-top:0">모두 추정이에요. 매물은 감시 조건의 최소값만 알아서, 별·추가옵션·에디셔널은 지금 장비와 같다고 보고 잠재·세트만 비교해요. 1억당 큰 순서</p><div class="rows">`;
+    for (const { r, e } of ok) {
+      const setTxt = e.set.filter((x) => x.steps || x.unknown).map((x) => `${x.name} ${x.from}→${x.to}${x.unknown ? " (효과 확인 못 함)" : x.steps < 0 ? " 효과 잃음" : " 효과 얻음"}`).join(" · ");
+      h += `<div class="row"><span class="ico">${img(icons.get(r.name), "")}</span><div class="main"><div class="t">${esc(r.label)} <span class="dim">→ ${esc(e.slot)}</span></div>
+        <div class="s w">지금 ${esc(e.cur)}${setTxt ? ` · <span class="${e.setBreak ? "up" : ""}">${esc(setTxt)}</span>` : ""}</div><div class="s w">${esc(e.notes.filter((n) => !/에디셔널|지금 것과 같다|잠재·세트만/.test(n)).join(" · "))}</div></div>
+        <div class="r"><b class="${e.lo > 0 ? "" : "dim"}">${esc(pct(e.lo))}</b>${Math.abs(e.hi - e.lo) > 0.005 ? `<div>많게 ${esc(pct(e.hi))}</div>` : ""}<div>${e.price ? esc(C.meso(e.price)) : "가격 없음"}</div>${e.per1e8Lo != null ? `<div>1억당 ${esc(pct(e.per1e8Lo, 3))}</div>` : ""}</div></div>`;
+    }
+    h += `</div>`;
+    if (!ok.length) h += `<p class="dim">계산할 수 있는 매물이 없어요</p>`;
+    if (no.length) h += `<details class="fold"><summary>계산 안 한 매물 ${no.length}개</summary><div><ul class="plain">${no.map(({ r, e }) => `<li>${esc(r.label)} <span class="dim">· ${esc(e.why)}</span></li>`).join("")}</ul></div></details>`;
+    return h + `</section>`;
+  }
+
+  // 연무장
+  function renderBattle() {
+    const c = selChar(); if (!c) return `<p class="dim">고를 캐릭터가 없어요.</p>`;
+    const b = c.battle, d = b && b.data;
+    let h = `<div class="sec-h"><h2>${esc(nameOf(c))} 연무장</h2>${b ? when(b, H.daily) : ""}</div>`;
+    const how = `<p class="note">연무장 기록은 게임에서 연무장 측정을 마친 뒤 그 기록(리플레이)을 등록해야 넥슨 조회에 나와요(넥슨 안내: 리플레이를 등록한 캐릭터만 조회 가능). 등록하면 내 PC가 하루 한 번 받아 와요</p>`;
+    if (!b) return h + `<p class="dim">연무장은 주요 4명(기본 캐릭터와 레벨 높은 3명)만 봐요. 이 캐릭터는 대상이 아니거나 아직 받지 않았어요</p>`;
+    if (!d) return h + `<p class="dim">자료 없음</p>`;
+    if (d.none || !d.list.length) return h + `<section class="card"><p><b>연무장 기록 없음</b></p><p class="note">${esc(d.why || "")}</p>${how}</section>`;
+    const list = d.list;
+    const cur = list.find((x) => x.key === state.bSel) || list[0];
+    state.bSel = cur.key;
+    h += list.length > 1 ? `<div class="calc"><label>기록<select id="b-sel">${list.map((x) => `<option value="${esc(x.key)}"${x.key === cur.key ? " selected" : ""}>${esc((C.kstText(x.date) || "").slice(0, 5))} · 초당 ${esc(C.power(x.dps) || "–")}</option>`).join("")}</select></label></div>` : "";
+    h += `<section class="card"><div class="figs" style="margin-top:0"><div class="fig"><span>총 데미지</span><b>${v(C.power(cur.total))}</b></div><div class="fig"><span>초당 데미지</span><b>${v(C.power(cur.dps))}</b></div><div class="fig"><span>시간</span><b>${cur.time != null ? esc((cur.time / 1000).toFixed(1)) + "초" : dash}</b></div><div class="fig"><span>등록한 날</span><b>${v((C.kstText(cur.date) || "").slice(0, 5))}</b></div></div>`;
+    h += `<h3>스킬별 비중</h3>` + tbl(`<th>스킬</th><th class="n">비중</th><th class="n">사용</th><th class="n hide-s">1회당</th>`,
+      cur.skills.map((x) => `<tr><td>${esc(x.name)}</td><td class="n">${x.pct != null ? esc(x.pct.toFixed(1)) + "%" : dash}</td><td class="n">${v(x.use)}</td><td class="n hide-s">${v(C.power(x.per))}</td></tr>`).join(""));
+    if (cur.special && cur.special.length) h += `<p class="note">6차 스킬 처음 쓴 때: ${esc(cur.special.slice(0, 6).map((x) => `${x[1]} ${(x[0] / 1000).toFixed(1)}초`).join(" · "))}</p>`;
+    h += `</section>`;
+    if (list.length >= 2) {
+      // 고른 기록과 바로 앞(더 오래된) 기록을 비교. 가장 오래된 것을 고르면 그다음 기록과.
+      const i = list.indexOf(cur);
+      let a = list[i + 1], bb = cur;
+      if (!a) { a = cur; bb = list[i - 1]; }
+      const cmp = C.battleCompare(a, bb, c.spec && c.spec.data, specPrefs().def);
+      h += `<section class="card" style="margin-top:12px"><h3>전 기록과 비교 <span class="when">${esc((C.kstText(a.date) || "").slice(0, 5))} → ${esc((C.kstText(bb.date) || "").slice(0, 5))}</span></h3>`;
+      if (!cmp) h += `<p class="dim">비교할 수 없어요</p>`;
+      else {
+        h += `<div class="figs" style="margin-top:0"><div class="fig"><span>실제 초당 데미지</span><b>${esc(pct(cmp.actual, 1))}</b></div><div class="fig"><span>능력치로 본 예상</span><b>${cmp.predicted == null ? dash : esc(pct(cmp.predicted, 1))}</b></div><div class="fig"><span>차이</span><b>${cmp.error == null ? dash : esc(pct(cmp.error, 1))}</b></div></div>`;
+        if (cmp.diffs.length) h += `<div class="kv" style="margin-top:8px">${cmp.diffs.map(([k, x, y]) => `<div><span>${esc(k)}</span><b>${esc(x.toLocaleString("ko-KR"))} → ${esc(y.toLocaleString("ko-KR"))}</b></div>`).join("")}</div>`;
+        h += `<p class="note">예상은 두 기록 때 능력치로 위 보스 딜 공식에 넣은 값이에요(방어율은 스펙업에서 고른 값). 스킬 사용 순서·운이 달라 차이가 나요. 기록이 적어 보정은 하지 않아요</p>`;
+      }
+      h += `</section>`;
+    }
+    return h;
+  }
+
+  // 성장 기록 (그래프는 한 줄씩: 레벨 진행, 전투력. 빠진 날은 선을 끊는다)
+  function lineChart(series, idx, { fmt, title, id }) {
+    const runs = C.splitRuns(series, idx);
+    const pts = runs.flat();
+    if (pts.length < 2) return `<p class="dim">${esc(title)} 점이 모자라요</p>`;
+    // 그리는 폭을 실제 칸 폭에 맞춰 글자가 작아지지 않게(휴대폰 한 칸, 넓은 화면 두 칸)
+    const bw = (document.querySelector("#book") || {}).clientWidth || 640;
+    const W = Math.round(Math.max(280, Math.min(640, bw >= 760 ? (bw - 32 - 12) / 2 - 26 : bw - 24 - 26))), Hh = 180, L = 60, R = 12, T = 12, B = 26;
+    const d0 = Date.parse(pts[0][0]), d1 = Date.parse(pts[pts.length - 1][0]);
+    const ys = pts.map((p) => p[1]); let y0 = Math.min(...ys), y1 = Math.max(...ys);
+    if (y1 === y0) { y0 -= 1; y1 += 1; } const pad = (y1 - y0) * 0.08; y0 -= pad; y1 += pad;
+    const X = (d) => L + (d1 === d0 ? (W - L - R) / 2 : ((Date.parse(d) - d0) / (d1 - d0)) * (W - L - R));
+    const Y = (y) => T + (1 - (y - y0) / (y1 - y0)) * (Hh - T - B);
+    const ticks = [0, 0.5, 1].map((t) => y0 + pad + t * (y1 - y0 - 2 * pad));
+    const grid = ticks.map((t) => `<line x1="${L}" x2="${W - R}" y1="${Y(t).toFixed(1)}" y2="${Y(t).toFixed(1)}" class="gl"/><text x="${L - 6}" y="${(Y(t) + 4).toFixed(1)}" class="ax" text-anchor="end">${esc(fmt(t, true))}</text>`).join("");
+    const xl = [pts[0][0], pts[pts.length - 1][0]].map((d, i) => `<text x="${X(d).toFixed(1)}" y="${Hh - 6}" class="ax" text-anchor="${i ? "end" : "start"}">${esc(d.slice(5).replace("-", "/"))}</text>`).join("");
+    const lines = runs.map((r) => r.length === 1 ? `<circle cx="${X(r[0][0]).toFixed(1)}" cy="${Y(r[0][1]).toFixed(1)}" r="4" class="pt"/>` : `<polyline class="ln" points="${r.map((p) => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(" ")}"/>`).join("");
+    const last = pts[pts.length - 1];
+    const hits = pts.map((p) => `<rect class="hit" x="${(X(p[0]) - 8).toFixed(1)}" y="${T}" width="16" height="${Hh - T - B}" data-tip="${esc(p[0].slice(5).replace("-", "/") + " · " + fmt(p[1]))}" data-x="${X(p[0]).toFixed(1)}"/>`).join("");
+    return `<figure class="chart" id="${id}"><figcaption>${esc(title)} <b>${esc(fmt(last[1]))}</b></figcaption>
+      <div class="cw"><svg data-w="${W}" viewBox="0 0 ${W} ${Hh}" role="img" aria-label="${esc(title)} 그래프">${grid}${xl}${lines}<circle cx="${X(last[0]).toFixed(1)}" cy="${Y(last[1]).toFixed(1)}" r="4" class="pt end"/><line class="cross" y1="${T}" y2="${Hh - B}" x1="0" x2="0" hidden/>${hits}</svg><div class="tip" hidden></div></div></figure>`;
+  }
+  function renderGrowth() {
+    const c = selChar(); if (!c) return `<p class="dim">고를 캐릭터가 없어요.</p>`;
+    const g = c.growth;
+    let h = `<div class="sec-h"><h2>${esc(nameOf(c))} 성장 기록</h2>${g ? `<span class="when">최근 30일 중 ${esc(g.filled)}일 채움</span>` : ""}</div>`;
+    if (!g) {
+      const list = chars().filter((x) => x.growth);
+      return h + `<p class="dim">성장 기록은 주요 4명만 쌓아요${list.length ? `: ${esc(list.map(nameOf).join(", "))}` : ""}</p>`;
+    }
+    const s = g.series || [];
+    if (!s.length) return h + `<p class="dim">아직 기록이 없어요. 내 PC가 넥슨 날짜 조회로 최근 30일을 조금씩 채우는 중이에요</p>`;
+    const today = s[s.length - 1][0];
+    const nl = C.nextLevel(s, today);
+    const lastP = s[s.length - 1];
+    h += `<section class="card"><div class="figs" style="margin-top:0"><div class="fig"><span>지금</span><b>레벨 ${esc(lastP[1])} · ${lastP[2] != null ? esc(Number(lastP[2]).toFixed(2)) + "%" : "–"}</b></div>
+      ${nl.days != null ? `<div class="fig"><span>하루 평균(최근 7일)</span><b>+${esc(nl.perDay.toFixed(2))}%</b></div><div class="fig"><span>다음 레벨 예상</span><b>${esc(nl.date.slice(5).replace("-", "/"))}쯤 · ${esc(nl.days)}일</b></div>` : `<div class="fig"><span>다음 레벨 예상</span><b class="dim">안 함</b><span>${esc(nl.why)}</span></div>`}</div>
+      ${nl.crossed ? `<p class="note">최근 7일 안에 레벨이 올라 레벨마다 필요한 경험치 차이는 무시한 대략값이에요</p>` : ""}</section>`;
+    const lv = s.map((p) => [p[0], p[1], p[2] == null ? null : p[1] + p[2] / 100, p[3]]);
+    h += `<div class="charts">${lineChart(lv, 2, { title: "레벨 진행", id: "ch-lv", fmt: (y, ax) => (ax ? Math.floor(y) + " · " + Math.round((y % 1) * 100) + "%" : `레벨 ${Math.floor(y)} · ${((y % 1) * 100).toFixed(2)}%`) })}
+      ${lineChart(lv, 3, { title: "전투력", id: "ch-pw", fmt: (y, ax) => (ax ? (y >= 1e8 ? (y / 1e8).toFixed(2) + "억" : Math.round(y / 1e4).toLocaleString("ko-KR") + "만") : C.power(Math.round(y)) || "–") })}</div>`;
+    h += `<details class="fold"><summary>표로 보기</summary><div>` + tbl(`<th>날짜</th><th class="n">레벨</th><th class="n">경험치</th><th class="n">전투력</th>`,
+      s.slice().reverse().map((p) => `<tr><td>${esc(p[0].slice(5).replace("-", "/"))}${p === lastP ? ' <span class="dim">지금</span>' : ""}</td><td class="n">${v(p[1])}</td><td class="n">${p[2] != null ? esc(Number(p[2]).toFixed(3)) + "%" : dash}</td><td class="n">${v(C.power(p[3]))}</td></tr>`).join("")) + `</div></details>`;
+    h += `<p class="note">넥슨 날짜 조회 값으로 하루 한 점(그날 자정 기준), 마지막 점은 지금 값이에요. 빠진 날은 선을 끊고 이어 붙이지 않아요${g.created ? ` · 만든 날 ${esc(g.created.slice(5).replace("-", "/"))}` : ""}</p>`;
+    return h;
+  }
+
+  // ---------- 7. 공지·이벤트 ----------
   function renderNews() {
     const n = state.data.notices; const d = n && n.data;
     let h = `<h3 style="margin-top:0">진행 중인 이벤트 ${when(n, H.notice)}</h3>`;
@@ -463,6 +628,8 @@
       else if (ba.dataset.bact === "reset") { store.set(LS.board, JSON.stringify(C.boardDefault(boardList(), 6))); }
       render(); return;
     }
+    const sb = e.target.closest("[data-sub]");
+    if (sb && state.data) { state.sub = sb.dataset.sub; render(); return; }
     const go = e.target.closest("[data-go]");
     if (go && state.data) { state.tab = go.dataset.go; render(); window.scrollTo({ top: 0 }); return; }
     const pick = e.target.closest("[data-pick]");
@@ -494,10 +661,35 @@
       const n = Math.max(1, Math.min(6, parseInt(e.target.value, 10) || 1));
       state.party[e.target.dataset.party] = n; store.set(LS.party, JSON.stringify(state.party)); render();
     }
+    if (e.target.id === "sp-def" || e.target.id === "sp-def-c") {
+      const p = specPrefs();
+      if (e.target.value === "custom") { $("#sp-def-c-wrap").hidden = false; $("#sp-def-c").focus(); return; }
+      const n = Number(e.target.value); if (n >= 0 && n <= 1000) { p.def = n || 0.0001; saveSpecPrefs(p); render(); }
+      return;
+    }
+    if (e.target.dataset && e.target.dataset.lsize) {
+      const p = specPrefs(); const n = Number(e.target.value);
+      if (n > 0) p.sizes[e.target.dataset.lsize] = n; else delete p.sizes[e.target.dataset.lsize];
+      saveSpecPrefs(p); render(); return;
+    }
+    if (e.target.id === "b-sel") { state.bSel = e.target.value; render(); return; }
     if (e.target.id === "sp-n") store.set("maplebook.sp.n", e.target.value);
     if (/^sp-/.test(e.target.id || "")) updateSplit();
   });
   document.addEventListener("input", (e) => { if (/^sp-/.test(e.target.id || "")) updateSplit(); });
+  // 그래프: 손가락·마우스가 있는 날의 값을 보여 준다
+  function chartTip(e) {
+    const r = e.target.closest && e.target.closest("rect.hit"); if (!r) return;
+    const fig = r.closest("figure.chart"); const tip = fig.querySelector(".tip"); const cross = fig.querySelector("line.cross");
+    tip.textContent = r.dataset.tip; tip.hidden = false;
+    const svg = fig.querySelector("svg"); const k = svg.getBoundingClientRect().width / Number(svg.dataset.w || 640);
+    const x = Number(r.dataset.x);
+    tip.style.left = Math.max(0, Math.min(svg.getBoundingClientRect().width - tip.offsetWidth, x * k - tip.offsetWidth / 2)) + "px";
+    cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.hidden = false;
+  }
+  document.addEventListener("pointerover", chartTip);
+  document.addEventListener("pointerdown", chartTip);
+  document.addEventListener("pointerout", (e) => { const f = e.target.closest && e.target.closest("figure.chart"); if (f && !f.contains(e.relatedTarget)) { f.querySelector(".tip").hidden = true; f.querySelector("line.cross").hidden = true; } });
   $("#btn-reload").addEventListener("click", () => { status(""); start(); });
   $("#btn-forget").addEventListener("click", () => {
     if (!confirm("이 기기에 저장된 열쇠와 설정(파티 인원 등)을 지울까요? 다시 보려면 개인 링크가 필요해요.")) return;

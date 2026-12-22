@@ -183,8 +183,10 @@
 
   // ---------- 붙이기: 성장 화면이 있으면 거기, 없으면 캐릭터 화면 ----------
   function target() {
-    const g = $("#tab-growth") || $("#tab-grow");
+    // 성장 탭이 있으면 그 안 '스펙업'의 자리(#tab-growth)에만 넣는다. 다른 하위 화면에서는 넣지 않음(2026-12-23).
+    const g = $("#tab-growth");
     if (g) return g;
+    if ($("#tab-grow")) return null;
     return $("#tab-char");
   }
   let busy = false;

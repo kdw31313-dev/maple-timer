@@ -194,6 +194,35 @@ tr[data-sel]:hover td{background:var(--s2)}
 
 .foot{margin-top:24px;padding-top:12px;border-top:1px solid var(--line);font-size:13px;color:var(--t3);display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center}
 
+
+/* 성장 탭 (스펙업·연무장·성장 기록·강화 기록) */
+.seg{display:flex;gap:4px;background:var(--s1);border:1px solid var(--line);border-radius:10px;padding:3px;margin-bottom:14px;overflow-x:auto}
+.seg button{flex:1 0 auto;background:none;border:0;border-radius:8px;padding:8px 12px;font-size:14px;font-weight:500;color:var(--t2);cursor:pointer;white-space:nowrap}
+.seg button.on{background:var(--s3);color:var(--t1)}
+.lead{font-size:15px;color:var(--t2);margin:-2px 0 8px}.lead b{color:var(--acc-ink);font-weight:600}
+table.spec td{vertical-align:middle}
+table.spec td b{font-weight:600;font-size:15px}
+.lsize{width:4.2em!important;padding:4px 6px!important;text-align:right;margin-right:2px}
+.bar-c{width:28%;min-width:60px;padding-left:4px}
+table.spec td.lb{min-width:7.5em;word-break:keep-all}
+@media (max-width:560px){table.spec .bar-c{display:none}table.spec .why{display:none}}
+.bar-c i{display:block;height:8px;border-radius:0 4px 4px 0;background:var(--acc);opacity:.85}
+.spec-ctl select{min-height:40px}
+ul.plain{list-style:none;font-size:14px}ul.plain li{padding:6px 0;border-top:1px solid var(--line)}ul.plain li:first-child{border-top:0}
+.charts{display:grid;gap:12px;margin-top:12px}
+.chart{background:var(--s1);border:1px solid var(--line);border-radius:var(--r-card);padding:12px 12px 6px}
+.chart figcaption{font-size:14px;color:var(--t2);margin-bottom:4px}.chart figcaption b{color:var(--t1);font-weight:600;margin-left:6px}
+.cw{position:relative}
+.chart svg{width:100%;height:auto;display:block;overflow:visible}
+.chart .gl{stroke:var(--line);stroke-width:1}
+.chart .ax{fill:var(--t3);font-size:12px;font-family:var(--font)}
+.chart .ln{fill:none;stroke:var(--acc);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.chart .pt{fill:var(--acc);stroke:var(--s1);stroke-width:2}
+.chart .cross{stroke:var(--t3);stroke-width:1;stroke-dasharray:3 3}
+.chart .hit{fill:transparent;cursor:crosshair}
+.chart .tip{position:absolute;top:-6px;background:var(--s3);color:var(--t1);font-size:13px;border-radius:6px;padding:2px 8px;white-space:nowrap;pointer-events:none}
+@media (min-width:760px){.charts{grid-template-columns:1fr 1fr}}
+
 /* 넓은 화면 */
 @media (min-width:760px){
   .home{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"hero money" "board board" "auction unpaid";align-items:start}
