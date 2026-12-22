@@ -7,8 +7,11 @@
   <meta name="robots" content="noindex,nofollow">
   <meta name="theme-color" content="#131518">
   <title>메이플 참고서</title>
-  <link rel="stylesheet" href="style.css?v=20261223-7">
+  <link rel="stylesheet" href="style.css?v=20261223-9">
   <link rel="stylesheet" href="scouter.css?v=20261223-3">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="apple-touch-icon" href="icon-192.png">
 </head>
 <body>
   <main id="book">
@@ -22,9 +25,15 @@
 
     <p id="status" class="status" role="status"></p>
 
+    <div id="open-help" class="open-help" hidden></div>
+
     <section id="intro" class="card intro" hidden>
-      <h2>개인 링크로 열어 주세요</h2>
-      <p>내 PC가 만든 개인 링크로 한 번 열면 이 기기에 열쇠가 저장되고, 다음부터는 그냥 열려요. 자료는 잠겨 있어서 링크 없이는 아무것도 보이지 않아요.</p>
+      <h2>전용 링크를 한 번만 붙여 넣어 주세요</h2>
+      <form id="key-form" class="key-form" autocomplete="off">
+        <input id="key-text" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="전용 링크 붙여넣기" aria-label="전용 링크 붙여넣기">
+        <button class="btn" type="submit">열기</button>
+      </form>
+      <p>한 번 넣으면 이 브라우저에 저장되고 다음부터는 그냥 열려요. 저장은 브라우저마다 따로라서, 늘 쓰는 브라우저 하나로 열어 주세요.</p>
     </section>
 
     <div id="app" hidden>
@@ -56,7 +65,8 @@
     </footer>
   </main>
   <script src="calc.js?v=20261223-7"></script>
-  <script src="app.js?v=20261223-7"></script>
+  <script src="enhance.js?v=20261223-9"></script>
+  <script src="app.js?v=20261223-9"></script>
   <script src="scouter.js?v=20261223-3"></script>
 </body>
 </html>
