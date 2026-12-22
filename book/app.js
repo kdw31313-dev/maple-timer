@@ -448,8 +448,9 @@
     return nav + body;
   }
 
-  // 스펙업 효율
-  function renderSpec() {
+  // 스펙업 효율. 아래에 메이플 스카우터 분석 칸(scouter.js)이 들어갈 자리를 늘 둔다(우리 계산과 나란히 비교).
+  function renderSpec() { return specBody() + `<div id="tab-growth" class="sc-mount"></div>`; }
+  function specBody() {
     const c = selChar(); if (!c) return `<p class="dim">고를 캐릭터가 없어요.</p>`;
     const sp = c.spec, s = sp && sp.data;
     let h = `<div class="sec-h"><h2>${esc(nameOf(c))} <span class="when">${esc(classOf(c) || "")}</span></h2>${sp ? when(sp, H.daily) : ""}</div>`;
@@ -484,8 +485,6 @@
       <div><span>%가 붙는 몫</span><b>${v(mp.B.toLocaleString("ko-KR"))}</b></div><div><span>장비 % 합</span><b>${v(mp.pct)}%</b></div><div><span>%가 안 붙는 몫</span><b>${v(mp.U.toLocaleString("ko-KR"))}</b></div><div><span>모르는 몫</span><b>${v(mp.R != null ? mp.R.toLocaleString("ko-KR") : null)}</b></div>
       </div><p class="note">보스 딜 = (주스탯×4 + 부스탯) × ${esc(s.att)} × (1 + 데미지 + 보스 데미지) × 크리티컬(1 + 35% + 크뎀) × (1 − 방어율 × (1 − 방무)) × (1 + 최종 데미지). 주·부스탯은 넥슨 스탯공격력으로 검산했어요(${esc(s.how)}).
       ${s.notes && s.notes.length ? esc(s.notes.join(" · ")) : ""} 넣지 않은 것: 헥사 스탯 값, 직업 기술의 %, 무기 숙련도, 스킬 퍼센트(비율이라 빠짐)</p></details>`;
-    // 메이플 스카우터 분석 칸(scouter.js)이 들어갈 자리: 우리 계산 바로 아래에서 나란히 비교
-    h += `<div id="tab-growth" class="sc-mount"></div>`;
     return h;
   }
   function specSwapHtml(c, s, def) {
