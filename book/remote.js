@@ -61,7 +61,7 @@
       else if (a.st === "running") show(a.part, `${L} 받는 중${a.part === "scouter" ? " (몇 분 걸려요)" : ""}`);
       else if (a.st === "done") { show(a.part, `${L} 새로 받음 · 화면을 다시 불러왔어요`, "good"); reloadScreen(); }
       else if (a.st === "same") show(a.part, `${L}는 바뀐 것이 없어요`);
-      else if (a.st === "limited") show(a.part, `${L}는 ${a.next ? hm(a.next) + " 뒤에" : "조금 뒤에"} 다시 받을 수 있어요 (너무 잦은 갱신 막기)`, "warn");
+      else if (a.st === "limited") show(a.part, `${L}는 ${!a.next ? "조금 뒤에" : (Date.parse(a.next) - Date.now() > 3 * 3600e3 ? "오늘 받을 양을 다 써서 내일 " + hm(a.next) + " 뒤에" : hm(a.next) + " 뒤에")} 다시 받을 수 있어요 (너무 잦은 갱신 막기)`, "warn");
       else if (a.st === "busy") show(a.part, `${L}는 정기 갱신이 돌고 있어요. 곧 반영돼요`, "warn");
       else if (a.st === "skipped") show(a.part, `${L}는 이번에 건너뛰었어요 (PC 브라우저가 꺼져 있거나 사이트 확인 화면)`, "warn");
       else if (a.st === "failed") show(a.part, `${L} 갱신 못 함 · 직전 자료를 보여 줘요`, "err");
