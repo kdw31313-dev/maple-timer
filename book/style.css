@@ -147,7 +147,13 @@ details.fold>div{margin-top:8px}
 .slot img{image-rendering:pixelated;transform:scale(1.6)}
 .slot .fb{font-size:11px;color:var(--t2);line-height:1.2;padding:2px;text-align:center;word-break:keep-all}
 .slot .st{position:absolute;top:2px;right:4px;font-size:11px;font-weight:600;color:var(--g-unique)}
-.slot .gr{position:absolute;left:0;bottom:0;font-size:10px;font-weight:600;padding:0 4px;border-top-right-radius:6px;line-height:16px;color:#141414}
+.slot .gr{position:absolute;left:0;top:0;font-size:10px;font-weight:600;padding:0 4px;border-bottom-right-radius:6px;line-height:15px;color:#141414}
+/* 칸 아래 한 줄: 윗잠·아랫잠 주스탯 % */
+.slot .mp{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:space-between;padding:0 3px;background:rgba(19,21,24,.86);font-size:11px;line-height:16px;letter-spacing:-.04em;color:var(--t2);white-space:nowrap}
+.slot .mp b{font-weight:600;font-size:12px;color:var(--t1);margin-left:1px}
+.slot .mp .dn b,.eqsum b.dn{color:var(--acc-ink)}
+.eqsum{display:flex;flex-wrap:wrap;gap:2px 16px;align-items:baseline;font-size:14px;color:var(--t2);margin:0 0 10px}
+.eqsum b{font-size:17px;font-weight:600;color:var(--t1)}
 .slot.sel{border-color:var(--acc);background:var(--s3)}
 .slot:hover:not(.empty){background:var(--s3)}
 .g-bg-레어{background:var(--g-rare)}.g-bg-에픽{background:var(--g-epic)}.g-bg-유니크{background:var(--g-unique)}.g-bg-레전드리{background:var(--g-legend)}
@@ -164,6 +170,28 @@ details.fold>div{margin-top:8px}
 .opt>span{color:var(--t3)}
 .opt>div div{line-height:1.5}
 .gtag{font-weight:600;margin-right:6px}
+
+.opt.sum{border-top:0;padding-top:0;color:var(--t2)}
+.opt.sum b{color:var(--acc-ink);font-weight:600}
+
+/* 기록: 스타포스·큐브 두 탭 */
+.logtabs{display:grid;grid-template-columns:1fr 1fr;border-bottom:1px solid var(--line2);margin-bottom:12px;max-width:420px}
+.logtabs button{background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;padding:10px 0;min-height:44px;font-size:15px;font-weight:500;color:var(--t2);cursor:pointer}
+.logtabs button.on{color:var(--t1);border-bottom-color:var(--acc)}
+.log-part{margin-bottom:8px}
+.log-part .figs{gap:8px 24px}
+.tw+.log-part,.note+.log-part,.log-part+.log-part{margin-top:16px}
+.types{flex:1 1 100%;font-size:14px;color:var(--t2)}
+.types b{font-weight:600;color:var(--t1)}
+
+/* 여는 방법 안내·열쇠 붙여넣기 */
+.open-help{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin:0 0 12px;padding:10px 12px;border-left:3px solid var(--acc);background:var(--s1);font-size:14px;color:var(--t2)}
+.open-help span{flex:1 1 150px}
+.btn{background:var(--acc);color:#141414;border:0;border-radius:var(--r-ctl);padding:8px 16px;min-height:40px;font-weight:600;cursor:pointer;white-space:nowrap}
+.key-form{display:flex;gap:8px;margin-top:12px}
+.key-form input{flex:1;min-width:0;min-height:44px}
+.unreg-fold{margin-top:12px}
+button.chip{cursor:pointer;min-height:32px}
 
 /* 능력치 */
 .kv{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:0 24px}

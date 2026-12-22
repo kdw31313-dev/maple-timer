@@ -1,7 +1,7 @@
 // 메이플 참고서 화면. 잠긴 자료(book-data 가지)를 링크 # 뒤의 열쇠로 이 브라우저 안에서만 풀어 보여준다.
 (function () {
   "use strict";
-  const C = window.BookCalc;
+  const C = window.BookCalc, E = window.BookEnh;
   const OWNER = "kdw31313-dev", REPO = "maple-timer", BR = "book-data", FILE = "book.enc.json";
   const LS = { key: "maplebook.k", party: "maplebook.party", ui: "maplebook.ui", board: "maplebook.board", spec: "maplebook.spec" };
   const H = { hourly: 4.5, daily: 30, auction: 13, notice: 8 };
@@ -12,13 +12,19 @@
   const v = (x) => (x == null || x === "" ? dash : esc(x));
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch { return null; } },
-    set(k, val) { try { localStorage.setItem(k, val); } catch {} },
+    set(k, val) { try { localStorage.setItem(k, val); return localStorage.getItem(k) === String(val); } catch { return false; } },
+    del(k) { try { localStorage.removeItem(k); } catch {} },
     clear() { try { Object.keys(localStorage).filter((k) => k.startsWith("maplebook.")).forEach((k) => localStorage.removeItem(k)); } catch {} },
   };
   // 첫 화면은 늘 요약. 고른 캐릭터만 기억한다.
   const state = { data: null, prices: null, sel: null, tab: "home", party: {}, slot: null, sub: "spec" };
   try { state.party = JSON.parse(store.get(LS.party) || "{}") || {}; } catch { state.party = {}; }
   try { const u = JSON.parse(store.get(LS.ui) || "{}"); if (u.sel) state.sel = u.sel; } catch {}
+
+  const LS2 = { unreg: "maplebook.unregOpen", log: "maplebook.logTab", hint: "maplebook.noInstallHint" };
+  const appKind = E.inApp(navigator.userAgent, window);
+  const standalone = () => matchMedia("(display-mode: standalone)").matches;
+  let linkKey = null; // 이번에 링크나 붙여넣기로 받은 열쇠(저장이 끝나기 전)
 
   function status(msg, cls) { const el = $("#status"); el.textContent = msg || ""; el.className = "status" + (cls ? " " + cls : ""); }
 
@@ -54,28 +60,72 @@
   }
 
   async function start() {
-    const hashKey = C.keyFromHash(location.hash);
+    linkKey = C.keyFromHash(location.hash) || linkKey;
     const saved = store.get(LS.key);
-    const keyText = hashKey || saved;
     if (location.hash) history.replaceState(null, "", location.pathname + location.search); // 주소창에서 열쇠 지우기
-    if (!keyText) { $("#intro").hidden = false; status(""); return; }
+    showOpenHelp();
+    if (!linkKey && !saved) { $("#intro").hidden = false; status(""); return; }
     $("#btn-forget").hidden = false; $("#btn-reload").hidden = false;
     status("자료를 불러오는 중");
+    // 자료를 못 받아 확인을 못 해도 열쇠는 먼저 저장해 둔다(저장된 것이 없을 때만). 안 그러면 링크를 또 열어야 한다.
+    const early = linkKey && !saved ? store.set(LS.key, linkKey) : false;
     const [box, prices] = await Promise.all([fetchBox().catch((e) => e), loadPrices()]);
     state.prices = prices;
     if (box instanceof Error) { status("자료를 불러오지 못했어요. 인터넷 연결을 확인하고 '새로 불러오기'를 눌러 주세요.", "err"); return; }
-    try {
-      state.data = await decrypt(box, keyText);
-    } catch (e) {
-      if (hashKey) status("링크의 열쇠가 맞지 않아요. 내 PC에서 만든 최신 링크로 다시 열어 주세요. (이 기기에는 저장하지 않았어요)", "err");
-      else status("이 기기에 저장된 열쇠가 맞지 않아요. 열쇠가 바뀌었을 수 있어요. '이 기기에서 지우기' 후 새 링크로 열어 주세요.", "err");
+    let okKey = null, linkBad = false;
+    for (const k of [linkKey, saved]) {
+      if (!k || okKey) continue;
+      try { state.data = await decrypt(box, k); okKey = k; } catch { if (k === linkKey) linkBad = true; }
+    }
+    if (!okKey) {
+      if (early) store.del(LS.key);
+      if (linkKey) status("링크의 열쇠가 맞지 않아요. 내 PC에서 만든 최신 링크로 다시 열어 주세요. (이 기기에는 저장하지 않았어요)", "err");
+      else status("이 기기에 저장된 열쇠가 맞지 않아요. 열쇠가 바뀌었을 수 있어요. 아래 칸에 새 링크를 붙여 넣어 주세요.", "err");
+      linkKey = null;
       $("#intro").hidden = false;
       return;
     }
-    if (hashKey) store.set(LS.key, hashKey);
-    status("");
+    const kept = store.set(LS.key, okKey);
+    linkKey = kept ? null : okKey;
+    if (!kept) status("이 브라우저가 저장을 막고 있어서 다음에 또 링크가 필요해요. 비밀 창이 아닌 일반 창에서 열어 주세요.", "warn");
+    else if (linkBad) status("새 링크의 열쇠가 맞지 않아 이 기기에 저장된 열쇠로 열었어요.", "warn");
+    else status("");
+    if (kept) try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch {} // 저장 공간이 모자라도 지우지 말아 달라고 요청
     render();
+    showOpenHelp();
   }
+
+  // ---------- 매번 링크를 열지 않게: 크롬으로 열기 · 홈 화면에 추가 ----------
+  let installEvent = null;
+  function showOpenHelp() {
+    const box = $("#open-help"); if (!box) return;
+    const android = /Android/i.test(navigator.userAgent);
+    let h = "";
+    if (appKind) h = `<span>${appKind === "telegram" ? "텔레그램" : "앱"} 안에서 열렸어요. 여기 저장한 열쇠는 크롬에 없어요</span>${android ? '<button class="btn" data-open="chrome">크롬으로 열기</button>' : ""}${store.get(LS.key) || linkKey ? '<button class="more" data-open="copy">전용 링크 복사</button>' : ""}`;
+    else if (state.data && !standalone() && !store.get(LS2.hint) && (installEvent || android)) h = installEvent
+      ? '<span>홈 화면에 두면 바로 열려요</span><button class="btn" data-open="install">추가</button><button class="more" data-open="hide">안 볼래요</button>'
+      : '<span>브라우저 메뉴의 ‘홈 화면에 추가’를 누르면 앱처럼 바로 열려요</span><button class="more" data-open="hide">안 볼래요</button>';
+    box.innerHTML = h; box.hidden = !h;
+  }
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installEvent = e; showOpenHelp(); });
+  window.addEventListener("appinstalled", () => { installEvent = null; store.set(LS2.hint, "1"); showOpenHelp(); });
+  function pasteKey() {
+    const inp = $("#key-text"), k = E.keyFromText(inp.value);
+    if (!k) { status(inp.value.trim() ? "링크에서 열쇠를 찾지 못했어요. 전용 링크를 끝까지 복사했는지 봐 주세요." : "전용 링크를 붙여 넣어 주세요.", "err"); return; }
+    inp.value = ""; linkKey = k; $("#intro").hidden = true; start();
+  }
+  $("#key-form").addEventListener("submit", (e) => { e.preventDefault(); pasteKey(); });
+  $("#key-text").addEventListener("paste", () => setTimeout(() => { if (E.keyFromText($("#key-text").value)) pasteKey(); }, 0));
+  document.addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-open]"); if (!b) return;
+    const key = store.get(LS.key) || linkKey, what = b.dataset.open;
+    if (what === "chrome") location.href = E.chromeIntent(location.host, location.pathname, key);
+    else if (what === "copy") {
+      let ok = false; try { await navigator.clipboard.writeText(location.origin + location.pathname + "#k=" + key); ok = true; } catch {}
+      status(ok ? "복사했어요. 크롬 주소창에 붙여 넣으면 돼요. 나만 보는 링크라 다른 사람에게 보내지 마세요." : "이 화면에서는 복사가 막혀 있어요. 텔레그램에서 받은 링크를 길게 눌러 복사해 주세요.", ok ? "" : "warn");
+    } else if (what === "install" && installEvent) { const ev = installEvent; installEvent = null; ev.prompt(); await ev.userChoice.catch(() => {}); showOpenHelp(); }
+    else if (what === "hide") { store.set(LS2.hint, "1"); showOpenHelp(); }
+  });
 
   // ---------- 공통 조각 ----------
   function when(sec, hours, label) {
@@ -175,7 +225,19 @@
 
   // ---------- 6명 한눈에 ----------
   const boardList = () => chars().map((c) => ({ id: c.id, level: levelOf(c), sched: c.sched && c.sched.data }));
-  function boardIds() { let saved = null; try { saved = JSON.parse(store.get(LS.board) || "null"); } catch {} return C.boardPick(saved, boardList(), 6); }
+  // 등록한 캐릭터만 위에(최대 6명), 등록 안 한 캐릭터는 아래에 접는다. 나중에 등록하면 저절로 위로 올라온다.
+  function boardPlan() {
+    let saved = null; try { saved = JSON.parse(store.get(LS.board) || "null"); } catch {}
+    const p = E.boardPlan(saved, boardList(), 6);
+    if (p.save && JSON.stringify(p.save) !== JSON.stringify(saved)) store.set(LS.board, JSON.stringify(p.save));
+    return p;
+  }
+  const boardIds = () => boardPlan().show;
+  function unregFold() {
+    const off = boardPlan().off.map((id) => chars().find((c) => c.id === id)).filter(Boolean);
+    if (!off.length) return "";
+    return `<details class="fold unreg-fold" data-unreg${store.get(LS2.unreg) === "1" ? " open" : ""}><summary>등록 안 한 캐릭터 ${off.length}명</summary><div class="chips">${off.map((c) => `<button class="chip done" data-pick="${esc(c.id)}">${esc(nameOf(c))} <small>${esc(levelOf(c))}</small></button>`).join("")}</div></details>`;
+  }
   function boardCard(c) {
     const b = c.basic && c.basic.data;
     const k = C.boardCounts(c.sched && c.sched.data);
@@ -194,10 +256,10 @@
     return `<div class="bdet"><div class="sec-h"><h3>${esc(nameOf(c))}</h3><button class="more" data-pick="${esc(c.id)}">이 캐릭터 보기</button></div>${note}${leftBlock(c)}</div>`;
   }
   function boardPicker() {
-    const ids = boardIds();
-    return `<div class="pickr">${chars().map((c) => { const i = ids.indexOf(c.id); return `<label><input type="checkbox" data-bpick="${esc(c.id)}"${i >= 0 ? " checked" : ""}${i < 0 && ids.length >= 6 ? " disabled" : ""}>${esc(nameOf(c))} <span class="dim">레벨 ${esc(levelOf(c))}</span><span class="ord">${i >= 0 ? i + 1 : ""}</span></label>`; }).join("")}</div>
+    const plan = boardPlan(), ids = plan.show;
+    return `<div class="pickr">${chars().filter((c) => !plan.off.includes(c.id)).map((c) => { const i = ids.indexOf(c.id); return `<label><input type="checkbox" data-bpick="${esc(c.id)}"${i >= 0 ? " checked" : ""}${i < 0 && ids.length >= 6 ? " disabled" : ""}>${esc(nameOf(c))} <span class="dim">레벨 ${esc(levelOf(c))}</span><span class="ord">${i >= 0 ? i + 1 : ""}</span></label>`; }).join("")}</div>
       <div class="pick-act"><button class="more" data-bact="reset">기본 순서로</button><button class="more" data-bact="done">다 골랐어요</button></div>
-      <p class="note">최대 6명, 누른 순서대로 놓여요. 이 기기에만 저장돼요</p>`;
+      <p class="note">최대 6명, 누른 순서대로 놓여요. 이 기기에만 저장돼요${plan.off.length ? `. 스케줄러에 등록 안 한 ${plan.off.length}명은 게임에서 등록하면 저절로 나와요` : ""}</p>`;
   }
   function boardHtml() {
     const ids = boardIds();
@@ -205,7 +267,7 @@
     const at = list.map((c) => c.sched && c.sched.fetchedAt).filter(Boolean).sort()[0];
     const old = list.some((c) => C.freshness(c.sched && c.sched.fetchedAt, H.hourly).state === "old" || (c.sched && c.sched.ok === false));
     return `<section class="card a-board" id="board"><div class="sec-h"><h3>숙제 한눈에 <span class="when">${list.length}명${at ? " · " + esc(C.kstText(at)) : ""}</span>${old ? ' <span class="tag old">일부 오래됨</span>' : ""}</h3><button class="more" data-bact="${state.boardEdit ? "done" : "edit"}">${state.boardEdit ? "닫기" : "고르기"}</button></div>
-      ${state.boardEdit ? boardPicker() : `<div class="board">${list.map(boardCard).join("")}</div>${boardDetail()}`}</section>`;
+      ${state.boardEdit ? boardPicker() : `${list.length ? `<div class="board">${list.map(boardCard).join("")}</div>` : `<p class="muted">스케줄러에 숙제를 등록한 캐릭터가 없어요</p>`}${boardDetail()}${unregFold()}`}</section>`;
   }
 
   // ---------- 0. 요약 ----------
@@ -253,7 +315,13 @@
   const SLOT_POS = { 반지1: [1, 1], 모자: [3, 1], 엠블렘: [5, 1], 반지2: [1, 2], 펜던트: [2, 2], 얼굴장식: [3, 2], 뱃지: [5, 2],
     반지3: [1, 3], 펜던트2: [2, 3], 눈장식: [3, 3], 귀고리: [4, 3], 훈장: [5, 3], 반지4: [1, 4], 무기: [2, 4], 상의: [3, 4], 어깨장식: [4, 4], 보조무기: [5, 4],
     "포켓 아이템": [1, 5], 벨트: [2, 5], 하의: [3, 5], 장갑: [4, 5], 망토: [5, 5], 신발: [3, 6], "기계 심장": [5, 6] };
-  function equipGrid(eq) {
+  const mainOf = (c) => E.mainStat(classOf(c), c.spec && c.spec.data);
+  function equipTotal(eq, ms) {
+    if (!ms) return `<p class="note">이 직업의 주스탯을 확인하지 못해 % 합계는 계산하지 않았어요</p>`;
+    const t = E.totalMain(eq, ms);
+    return `<div class="eqsum"><span>${esc(ms.label)} %</span><span>윗잠 합 <b>${esc(t.up)}%</b></span><span>아랫잠 합 <b class="dn">${esc(t.down)}%</b></span></div>`;
+  }
+  function equipGrid(eq, ms) {
     const cells = Array.from({ length: 30 }, () => null);
     const rest = [];
     eq.forEach((e, i) => { const p = SLOT_POS[e.slot]; if (p && !cells[(p[1] - 1) * 5 + p[0] - 1]) cells[(p[1] - 1) * 5 + p[0] - 1] = i; else rest.push(i); });
@@ -262,19 +330,30 @@
       if (i == null) return `<div class="slot empty" aria-hidden="true"></div>`;
       const e = eq[i];
       const g = gradeOk(e.pot) ? e.pot : null;
-      return `<button class="slot${g ? " g-bd-" + g : ""}${state.slot === i ? " sel" : ""}" data-slot="${i}" role="listitem" title="${esc(e.slot)} · ${esc(e.name)}" aria-label="${esc(e.slot)} ${esc(e.name)}${e.star ? " " + esc(e.star) + "성" : ""}${g ? " 잠재 " + esc(g) : ""}">
+      const m = E.itemMain(e, ms);
+      return `<button class="slot${g ? " g-bd-" + g : ""}${state.slot === i ? " sel" : ""}" data-slot="${i}" role="listitem" title="${esc(e.slot)} · ${esc(e.name)}" aria-label="${esc(e.slot)} ${esc(e.name)}${e.star ? " " + esc(e.star) + "성" : ""}${g ? " 잠재 " + esc(g) : ""}${m.up ? ` 윗잠 ${esc(ms.label)} ${m.up}%` : ""}${m.down ? ` 아랫잠 ${esc(ms.label)} ${m.down}%` : ""}">
         ${img(e.icon, "")}<span class="fb"${e.icon ? " hidden" : ""}>${esc(e.slot)}</span>
-        ${e.star ? `<span class="st">${esc(e.star)}</span>` : ""}${g ? `<span class="gr g-bg-${g}">${GRADE_SHORT[g]}</span>` : ""}</button>`;
+        ${e.star ? `<span class="st">${esc(e.star)}</span>` : ""}${g ? `<span class="gr g-bg-${g}">${GRADE_SHORT[g]}</span>` : ""}${m.up || m.down ? `<span class="mp">${m.up ? `<span>윗<b>${m.up}</b></span>` : "<span></span>"}${m.down ? `<span class="dn">아랫<b>${m.down}</b></span>` : ""}</span>` : ""}</button>`;
     }).join("")}</div>`;
   }
-  function equipDetail(e) {
-    if (!e) return `<div class="eqd"><p class="muted">장비 칸을 누르면 스타포스·잠재능력·에디셔널·추가옵션이 나와요</p></div>`;
+  function equipDetail(e, c) {
+    const ms = c && mainOf(c);
+    if (!e) return `<div class="eqd"><p class="muted">장비 칸을 누르면 스타포스·윗잠재·아랫잠재·추가옵션이 나와요</p>${ms ? `<p class="note">칸 아래 숫자는 잠재로 오르는 ${esc(ms.label)} %예요(${ms.kind === "hp" ? "체력 % 줄만" : ms.kind === "xenon" ? "세 스탯이 함께 오르는 만큼, 올스탯 포함" : "올스탯 포함"})</p>` : ""}</div>`;
+    // 한 잠재의 정리: 주스탯 %, 레벨당 줄(따로), 공/마·보공·크뎀 등
+    const sumRow = (label, lines, val) => {
+      const t = [];
+      if (val) t.push(`<b>${esc(ms.label)} +${esc(val)}%</b>`);
+      for (const p of E.perLevel(lines, ms, levelOf(c))) t.push(`${esc(p.stat)} ${p.per}레벨마다 +${p.add}${p.now != null ? ` <span class="dim">(지금 +${p.now}, %에는 안 넣음)</span>` : ""}`);
+      for (const x of E.extras(lines, ms)) t.push(esc(x));
+      return t.length ? `<div class="opt sum"><span>${label} 합</span><div>${t.map((x) => `<div>${x}</div>`).join("")}</div></div>` : "";
+    };
+    const mp = E.itemMain(e, ms);
     const glines = (g, ls) => (g ? `<div><span class="gtag g-${esc(g)}">${esc(g)}</span></div>${ls.map((x) => `<div>${esc(C.korStat(x))}</div>`).join("")}` : `<span class="dim">없음</span>`);
     const pairs = (arr) => (arr && arr.length ? arr.map(([k, val]) => `<div>${esc(C.korStat(k))} ${esc(val)}</div>`).join("") : `<span class="dim">${arr ? "없음" : "자료 없음"}</span>`);
     const sub = [e.slot, e.star ? `<span class="stars">${esc(e.star)}성</span>${e.sfScroll ? " (주문서)" : ""}` : null, e.scroll ? `주문서 ${esc(e.scroll)}회` : null, e.exc ? `익셉셔널 ${esc(e.exc)}회` : null].filter(Boolean);
     let h = `<div class="eqd"><div class="hd"><div class="ico">${img(e.icon, "")}</div><div><div class="nm">${esc(e.name)}</div><div class="sb">${sub.map((x, i) => (i === 0 ? esc(x) : x)).join(" · ")}</div></div></div>`;
-    h += `<div class="opt"><span>잠재능력</span><div>${glines(e.pot, e.potLines)}</div></div>`;
-    h += `<div class="opt"><span>에디셔널</span><div>${glines(e.add, e.addLines)}</div></div>`;
+    h += `<div class="opt"><span>윗잠재</span><div>${glines(e.pot, e.potLines)}</div></div>` + sumRow("윗잠", e.potLines, mp.up);
+    h += `<div class="opt"><span>아랫잠재</span><div>${glines(e.add, e.addLines)}</div></div>` + sumRow("아랫잠", e.addLines, mp.down);
     if ("addOpt" in e) h += `<div class="opt"><span>추가옵션</span><div>${pairs(e.addOpt)}</div></div>`;
     if (e.soul) h += `<div class="opt"><span>소울</span><div><div>${esc(e.soul)}</div>${e.soulOpt ? `<div>${esc(C.korStat(e.soulOpt))}</div>` : ""}</div></div>`;
     if (e.cut != null) h += `<div class="opt"><span>가위</span><div>${esc(e.cut)}회 남음</div></div>`;
@@ -289,7 +368,7 @@
     if (!eq) h += `<p class="dim">자료 없음</p>`;
     else {
       if (state.slot != null && !eq[state.slot]) state.slot = null;
-      h += `<div class="equip-wrap">${equipGrid(eq)}<div id="eq-detail">${equipDetail(eq[state.slot])}</div></div>`;
+      h += `${equipTotal(eq, mainOf(c))}<div class="equip-wrap">${equipGrid(eq, mainOf(c))}<div id="eq-detail">${equipDetail(eq[state.slot], c)}</div></div>`;
     }
     const st = c.stat && c.stat.data;
     const map = new Map(st || []);
@@ -309,11 +388,12 @@
   // ---------- 2. 숙제·보스 ----------
   function renderTodo() {
     const c = selChar();
+    const off = new Set(boardPlan().off);
     let h = "";
     if (c) h += `<section class="card"><div class="sec-h"><h3>${esc(nameOf(c))}</h3>${when(c.sched, H.hourly)}</div>${leftBlock(c)}</section>`;
     h += `<h3>캐릭터별</h3>`;
     h += tbl(`<th>캐릭터</th><th class="n">일일</th><th class="n">주간</th><th class="n">보스</th><th class="hide-s">기준</th>`,
-      chars().map((x) => {
+      chars().filter((x) => !off.has(x.id)).map((x) => {
         const hw = C.homework(x.sched && x.sched.data);
         const cell = (s) => (!s ? dash : s.items.length ? (s.done === s.items.length ? `<span class="good">끝</span>` : `${s.items.length - s.done}<span class="dim"> 남음</span>`) : '<span class="dim">미등록</span>');
         const wb = C.weeklyBoss(hw), mb = C.monthlyBoss(hw);
@@ -321,6 +401,7 @@
         const mon = mb && mb.left ? `<div class="lines">월간 ${mb.left} 남음</div>` : "";
         return `<tr data-sel="${esc(x.id)}" class="${x.id === (c && c.id) ? "sel" : ""}"><td>${esc(nameOf(x))}<div class="lines">레벨 ${esc(levelOf(x))} · ${esc(worldOf(x))}</div></td><td class="n">${cell(hw && hw.daily)}</td><td class="n">${cell(hw && hw.weekly)}</td><td class="n">${boss}${mon}</td><td class="hide-s">${when(x.sched, H.hourly)}</td></tr>`;
       }).join(""));
+    h += unregFold();
     h += `<p class="note">게임 스케줄러에 등록한 것만 세요. 일일은 매일 0시, 주간은 목요일 0시에 새로 시작해요. 줄을 누르면 그 캐릭터를 봐요</p>`;
     return h;
   }
@@ -413,19 +494,31 @@
   // ---------- 5. 큐브·스타포스 (성장 탭의 '강화 기록') ----------
   function renderLog() {
     const hs = state.data.history || {};
-    const opt = (arr) => arr.map((o) => `<div class="lines">${esc(C.korStat(o))}</div>`).join("");
-    const cube = (hs.cube && hs.cube.data) || null;
-    let h = `<h3 style="margin-top:0">큐브 사용 ${when(hs.cube, H.hourly)}</h3>`;
-    h += cube == null ? `<p class="dim">자료 없음</p>` : cube.length ? tbl(`<th>아이템</th><th>결과</th>`,
-      cube.slice(0, 60).map((x) => `<tr><td>${esc(x.item)}<div class="lines">${esc(C.kstText(x.at) || "")} · ${esc(x.type)}</div></td><td><span class="nw">${esc(x.result)}${x.grade ? ` <span class="g-${esc(x.grade)}">${esc(x.grade)}</span>` : ""}</span>${opt(x.after.length ? x.after : x.afterAdd)}</td></tr>`).join("")) : `<p class="dim">최근 14일 기록 없음</p>`;
-    const pot = (hs.potential && hs.potential.data) || null;
-    h += `<h3>잠재능력 재설정(메소) ${when(hs.potential, H.hourly)}</h3>`;
-    h += pot == null ? `<p class="dim">자료 없음</p>` : pot.length ? tbl(`<th>아이템</th><th>결과</th>`,
-      pot.slice(0, 40).map((x) => `<tr><td>${esc(x.item)}<div class="lines">${esc(C.kstText(x.at) || "")}</div></td><td><span class="nw">${esc(x.result)}${x.grade ? ` <span class="g-${esc(x.grade)}">${esc(x.grade)}</span>` : ""}</span>${opt(x.after.length ? x.after : x.afterAdd)}</td></tr>`).join("")) : `<p class="dim">최근 14일 기록 없음</p>`;
-    const sf = (hs.starforce && hs.starforce.data) || null;
-    h += `<h3>스타포스 강화 ${when(hs.starforce, H.hourly)}</h3>`;
-    h += sf == null ? `<p class="dim">자료 없음</p>` : sf.length ? tbl(`<th>아이템</th><th>결과</th><th class="n">별</th>`,
-      sf.slice(0, 60).map((x) => `<tr><td>${esc(x.item)}<div class="lines">${v(C.kstText(x.at))}</div></td><td class="nw ${x.result === "성공" ? "good" : x.result === "파괴" ? "up" : ""}">${esc(x.result)}</td><td class="n">${v(x.before)} → ${v(x.after)}</td></tr>`).join("")) : `<p class="dim">최근 14일 기록 없음</p>`;
+    const tab = store.get(LS2.log) === "cube" ? "cube" : "sf";
+    const all = [hs.cube, hs.potential, hs.starforce];
+    const opt = (arr) => (arr || []).map((o) => `<div class="lines">${esc(C.korStat(o))}</div>`).join("");
+    const fig = (k, x, cls) => `<div class="fig"><span>${k}</span><b${cls ? ` class="${cls}"` : ""}>${esc(x)}</b></div>`;
+    const spanText = (sec) => { const p = E.logSpan(sec, all); return p ? `${p.from.slice(5).replace("-", "/")}부터 ${C.kstText(p.to)}까지` : ""; };
+    const place = (x) => `${esc(C.kstText(x.at) || "")}${x.who ? " · " + esc(x.who) : ""}`;
+    // 기록 묶음 하나: 제목 + 확인한 기간 + 요약 + 표
+    const part = (title, sec, sum, table, max) => {
+      const d = sec && sec.data, none = !d || !d.length;
+      const f = C.freshness(sec && sec.fetchedAt, H.hourly);
+      const tag = (sec && sec.ok === false ? ` <span class="tag fail">${d ? "이번 조회 실패, 직전 자료" : "조회 실패"}</span>` : "") + (f.state === "old" ? ' <span class="tag old">오래된 자료</span>' : "");
+      const body = !d ? `<p class="dim">자료 없음</p>` : none ? `<p class="muted">기록 없음 <span class="dim">· ${esc(spanText(sec))} 확인</span></p>` : `<div class="figs">${sum(d)}</div>`;
+      return `<section class="card log-part"><h3>${title} ${none ? "" : `<span class="when">${esc(spanText(sec))}</span>`}${tag}</h3>${body}</section>` + (none ? "" : table(d.slice(0, max)) + (d.length > max ? `<p class="note">최근 ${max}건만 보여 줘요(요약은 ${d.length}건 전체)</p>` : ""));
+    };
+    const result = (x, gradeWord) => `<span class="nw">${/^성공/.test(x.result || "") ? '<span class="good">등급 상승</span>' : gradeWord}${x.grade ? ` <span class="g-${esc(x.grade)}">${esc(x.grade)}</span>` : ""}</span>${opt(x.after && x.after.length ? x.after : x.afterAdd)}`;
+    const cubeSum = (d) => { const s = E.cubeSummary(d); return fig("사용", s.n + "번") + fig("등급 상승", s.up + "번", s.up ? "good" : "") + (s.types.length > 1 || s.types[0][0] !== "재설정" ? `<div class="types">${s.types.map(([k, n]) => `<div>${esc(k)} <b>${n}번</b></div>`).join("")}</div>` : ""); };
+    const nav = `<div class="logtabs" role="tablist">${[["sf", "스타포스 강화"], ["cube", "큐브 강화"]].map(([k, l]) => `<button role="tab" data-log="${k}" class="${tab === k ? "on" : ""}" aria-selected="${tab === k}">${l}</button>`).join("")}</div>`;
+    let h = nav;
+    if (tab === "sf") {
+      h += part("스타포스", hs.starforce, (d) => { const s = E.sfSummary(d); return fig("강화", s.n + "번") + fig("성공", s.ok + "번", s.ok ? "good" : "") + fig("실패", s.fail + "번") + fig("파괴", s.boom + "번", s.boom ? "up" : "") + (s.other ? fig("그 밖", s.other + "번") : "") + (s.ticket ? `<div class="types"><div>이 가운데 강화권 <b>${s.ticket}번</b></div></div>` : ""); },
+        (d) => tbl(`<th>아이템</th><th>결과</th><th class="n">별</th>`, d.map((x) => `<tr><td>${esc(x.item)}<div class="lines">${place(x)}</div>${/강화권/.test(x.use || "") ? `<div class="lines">${esc(x.use)}</div>` : ""}</td><td class="nw ${/^성공/.test(x.result || "") ? "good" : /파괴/.test(x.result || "") ? "up" : ""}">${v(x.result)}</td><td class="n">${v(x.before)} → ${v(x.after)}</td></tr>`).join("")), 60);
+    } else {
+      h += part("큐브", hs.cube, cubeSum, (d) => tbl(`<th>아이템</th><th>결과</th>`, d.map((x) => `<tr><td>${esc(x.item)}<div class="lines">${place(x)}</div><div class="lines">${esc(x.type)}</div></td><td>${result(x, "등급 유지")}</td></tr>`).join("")), 60);
+      h += part("잠재능력 재설정(메소)", hs.potential, cubeSum, (d) => tbl(`<th>아이템</th><th>결과</th>`, d.map((x) => `<tr><td>${esc(x.item)}<div class="lines">${place(x)}</div>${x.type && x.type !== "재설정" ? `<div class="lines">${esc(x.type)}</div>` : ""}</td><td>${result(x, "등급 유지")}</td></tr>`).join("")), 60);
+    }
     h += `<p class="note">넥슨 기록은 조금 늦게 들어올 수 있어요. 최근 14일만 보관해요</p>`;
     return h;
   }
@@ -624,11 +717,13 @@
     if (ba && state.data) {
       if (ba.dataset.bact === "edit") state.boardEdit = true;
       else if (ba.dataset.bact === "done") state.boardEdit = false;
-      else if (ba.dataset.bact === "reset") { store.set(LS.board, JSON.stringify(C.boardDefault(boardList(), 6))); }
+      else if (ba.dataset.bact === "reset") { store.del(LS.board); }
       render(); return;
     }
     const sb = e.target.closest("[data-sub]");
     if (sb && state.data) { state.sub = sb.dataset.sub; render(); return; }
+    const lg = e.target.closest("[data-log]");
+    if (lg && state.data) { store.set(LS2.log, lg.dataset.log); render(); return; }
     const go = e.target.closest("[data-go]");
     if (go && state.data) { state.tab = go.dataset.go; render(); window.scrollTo({ top: 0 }); return; }
     const pick = e.target.closest("[data-pick]");
@@ -638,7 +733,7 @@
       const c = selChar(); const eq = c && c.equip && c.equip.data; const i = Number(slot.dataset.slot);
       state.slot = state.slot === i ? null : i;
       for (const b of document.querySelectorAll("button[data-slot]")) b.classList.toggle("sel", Number(b.dataset.slot) === state.slot);
-      const box = $("#eq-detail"); if (box && eq) box.innerHTML = equipDetail(eq[state.slot]);
+      const box = $("#eq-detail"); if (box && eq) box.innerHTML = equipDetail(eq[state.slot], c);
       if (box && state.slot != null && window.innerWidth < 760) box.scrollIntoView({ block: "nearest", behavior: "smooth" });
       return;
     }
@@ -646,7 +741,9 @@
     if (row && state.data) { state.sel = row.dataset.sel; state.slot = null; render(); }
   });
   document.addEventListener("toggle", (e) => {
-    const d = e.target; if (!d.dataset || !d.dataset.mc) return;
+    const d = e.target;
+    if (d.dataset && "unreg" in d.dataset) { store.set(LS2.unreg, d.open ? "1" : "0"); return; }
+    if (!d.dataset || !d.dataset.mc) return;
     state.openMoney = state.openMoney || {}; state.openMoney[d.dataset.mc] = d.open;
   }, true);
   document.addEventListener("change", (e) => {
@@ -692,8 +789,8 @@
   $("#btn-reload").addEventListener("click", () => { status(""); start(); });
   $("#btn-forget").addEventListener("click", () => {
     if (!confirm("이 기기에 저장된 열쇠와 설정(파티 인원 등)을 지울까요? 다시 보려면 개인 링크가 필요해요.")) return;
-    store.clear(); state.data = null; $("#app").hidden = true; $("#btn-forget").hidden = true; $("#btn-reload").hidden = true; $("#intro").hidden = false;
-    status("이 기기에서 지웠어요.");
+    store.clear(); linkKey = null; state.data = null; $("#app").hidden = true; $("#btn-forget").hidden = true; $("#btn-reload").hidden = true; $("#intro").hidden = false;
+    status("이 기기에서 지웠어요."); showOpenHelp();
   });
   window.addEventListener("hashchange", () => { if (C.keyFromHash(location.hash)) start(); });
   start();
