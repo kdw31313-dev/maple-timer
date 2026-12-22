@@ -1,0 +1,401 @@
+{
+ "_readme": "보스 결정(강렬한 힘의 결정) 판매 가격. 넥슨 공식 업데이트 공지에 적힌 값만 넣는다. 나중 공지가 앞 공지를 덮는다(806 → 813 → 815). 여기에 없는 보스는 화면에 '가격 미확인'으로 나온다. 추정 금지.",
+ "checkedAt": "2026-12-23",
+ "checkedNote": "2026-12-17 공지(1.2.422)까지 결정 가격 변경 없음을 목차로 확인. 리부트 월드 배수는 최근 공지에서 확인하지 못해 리부트 캐릭터는 가격 미확인으로 표시.",
+ "sources": {
+  "s806": {
+   "title": "클라이언트 1.2.416 업데이트 안내 (강렬한 힘의 결정 개편)",
+   "url": "https://maplestory.nexon.com/News/Update/806",
+   "posted": "2026-06-18",
+   "applied": "2026-06-18"
+  },
+  "s813": {
+   "title": "클라이언트 1.2.419 업데이트 안내 (보스 리워드 개편)",
+   "url": "https://maplestory.nexon.com/News/Update/813",
+   "posted": "2026-09-17",
+   "applied": "2026-09-17",
+   "note": "검은 마법사 가격은 2026-10-01부터"
+  },
+  "s815": {
+   "title": "클라이언트 1.2.420 업데이트 안내 (몬스터 개선)",
+   "url": "https://maplestory.nexon.com/news/update/815",
+   "posted": "2026-10-22",
+   "applied": "2026-10-22"
+  }
+ },
+ "saleLimit": {
+  "count": 90,
+  "unit": "메이플ID당 1주",
+  "separate": "챌린저스 월드와 스페셜 월드는 일반 월드와 따로 계산",
+  "src": {
+   "title": "클라이언트 1.2.421 업데이트 안내",
+   "url": "https://maplestory.nexon.com/news/update/816",
+   "posted": "2026-11-19"
+  },
+  "perCharacterLimitRemoved": {
+   "src": "s813"
+  }
+ },
+ "prices": [
+  {
+   "boss": "반 레온",
+   "diff": "hard",
+   "price": 1070000,
+   "src": "s806"
+  },
+  {
+   "boss": "아카이럼",
+   "diff": "normal",
+   "price": 1110000,
+   "src": "s806"
+  },
+  {
+   "boss": "매그너스",
+   "diff": "normal",
+   "price": 1160000,
+   "src": "s806"
+  },
+  {
+   "boss": "파풀라투스",
+   "diff": "normal",
+   "price": 1200000,
+   "src": "s806"
+  },
+  {
+   "boss": "힐라",
+   "diff": "hard",
+   "price": 1280000,
+   "src": "s806"
+  },
+  {
+   "boss": "핑크빈",
+   "diff": "chaos",
+   "price": 1320000,
+   "src": "s806"
+  },
+  {
+   "boss": "시그너스",
+   "diff": "normal",
+   "price": 1360000,
+   "src": "s806"
+  },
+  {
+   "boss": "파풀라투스",
+   "diff": "chaos",
+   "price": 6550000,
+   "src": "s813"
+  },
+  {
+   "boss": "스우",
+   "diff": "normal",
+   "price": 8350000,
+   "src": "s813"
+  },
+  {
+   "boss": "데미안",
+   "diff": "normal",
+   "price": 8750000,
+   "src": "s813"
+  },
+  {
+   "boss": "가디언 엔젤 슬라임",
+   "diff": "normal",
+   "price": 12700000,
+   "src": "s813"
+  },
+  {
+   "boss": "루시드",
+   "diff": "easy",
+   "price": 14900000,
+   "src": "s813"
+  },
+  {
+   "boss": "윌",
+   "diff": "easy",
+   "price": 16100000,
+   "src": "s813"
+  },
+  {
+   "boss": "루시드",
+   "diff": "normal",
+   "price": 17800000,
+   "src": "s813"
+  },
+  {
+   "boss": "윌",
+   "diff": "normal",
+   "price": 20500000,
+   "src": "s813"
+  },
+  {
+   "boss": "더스크",
+   "diff": "normal",
+   "price": 22000000,
+   "src": "s813"
+  },
+  {
+   "boss": "듄켈",
+   "diff": "normal",
+   "price": 23700000,
+   "src": "s813"
+  },
+  {
+   "boss": "데미안",
+   "diff": "hard",
+   "price": 46400000,
+   "src": "s813"
+  },
+  {
+   "boss": "스우",
+   "diff": "hard",
+   "price": 48900000,
+   "src": "s813"
+  },
+  {
+   "boss": "루시드",
+   "diff": "hard",
+   "price": 59700000,
+   "src": "s813"
+  },
+  {
+   "boss": "더스크",
+   "diff": "chaos",
+   "price": 66300000,
+   "src": "s813"
+  },
+  {
+   "boss": "진 힐라",
+   "diff": "normal",
+   "price": 67600000,
+   "src": "s813"
+  },
+  {
+   "boss": "가디언 엔젤 슬라임",
+   "diff": "chaos",
+   "price": 71300000,
+   "src": "s813"
+  },
+  {
+   "boss": "윌",
+   "diff": "hard",
+   "price": 73200000,
+   "src": "s813"
+  },
+  {
+   "boss": "듄켈",
+   "diff": "hard",
+   "price": 89600000,
+   "src": "s813"
+  },
+  {
+   "boss": "진 힐라",
+   "diff": "hard",
+   "price": 100000000,
+   "src": "s813"
+  },
+  {
+   "boss": "선택받은 세렌",
+   "diff": "normal",
+   "price": 167000000,
+   "src": "s813"
+  },
+  {
+   "boss": "감시자 칼로스",
+   "diff": "easy",
+   "price": 238000000,
+   "src": "s813"
+  },
+  {
+   "boss": "최초의 대적자",
+   "diff": "easy",
+   "price": 261000000,
+   "src": "s813"
+  },
+  {
+   "boss": "선택받은 세렌",
+   "diff": "hard",
+   "price": 302000000,
+   "src": "s813"
+  },
+  {
+   "boss": "카링",
+   "diff": "easy",
+   "price": 320000000,
+   "src": "s813"
+  },
+  {
+   "boss": "감시자 칼로스",
+   "diff": "normal",
+   "price": 479000000,
+   "src": "s813"
+  },
+  {
+   "boss": "최초의 대적자",
+   "diff": "normal",
+   "price": 532000000,
+   "src": "s813"
+  },
+  {
+   "boss": "스우",
+   "diff": "extreme",
+   "price": 545000000,
+   "src": "s813"
+  },
+  {
+   "boss": "찬란한 흉성",
+   "diff": "normal",
+   "price": 576000000,
+   "src": "s813"
+  },
+  {
+   "boss": "카링",
+   "diff": "normal",
+   "price": 593000000,
+   "src": "s813"
+  },
+  {
+   "boss": "림보",
+   "diff": "normal",
+   "price": 995000000,
+   "src": "s813"
+  },
+  {
+   "boss": "감시자 칼로스",
+   "diff": "chaos",
+   "price": 1230000000,
+   "src": "s813"
+  },
+  {
+   "boss": "발드릭스",
+   "diff": "normal",
+   "price": 1320000000,
+   "src": "s813"
+  },
+  {
+   "boss": "최초의 대적자",
+   "diff": "hard",
+   "price": 1390000000,
+   "src": "s813"
+  },
+  {
+   "boss": "유피테르",
+   "diff": "normal",
+   "price": 1560000000,
+   "src": "s813"
+  },
+  {
+   "boss": "카링",
+   "diff": "hard",
+   "price": 1560000000,
+   "src": "s813"
+  },
+  {
+   "boss": "림보",
+   "diff": "hard",
+   "price": 2385000000,
+   "src": "s806"
+  },
+  {
+   "boss": "찬란한 흉성",
+   "diff": "hard",
+   "price": 2678000000,
+   "src": "s806"
+  },
+  {
+   "boss": "선택받은 세렌",
+   "diff": "extreme",
+   "price": 1840000000,
+   "src": "s813"
+  },
+  {
+   "boss": "발드릭스",
+   "diff": "hard",
+   "price": 3078000000,
+   "src": "s806"
+  },
+  {
+   "boss": "감시자 칼로스",
+   "diff": "extreme",
+   "price": 4104000000,
+   "src": "s806"
+  },
+  {
+   "boss": "최초의 대적자",
+   "diff": "extreme",
+   "price": 4712000000,
+   "src": "s806"
+  },
+  {
+   "boss": "유피테르",
+   "diff": "hard",
+   "price": 5387000000,
+   "src": "s815"
+  },
+  {
+   "boss": "카링",
+   "diff": "extreme",
+   "price": 4845000000,
+   "src": "s815"
+  },
+  {
+   "boss": "검은 마법사",
+   "diff": "hard",
+   "price": 465000000,
+   "src": "s813"
+  },
+  {
+   "boss": "검은 마법사",
+   "diff": "extreme",
+   "price": 5680000000,
+   "src": "s813"
+  },
+  {
+   "boss": "자쿰",
+   "diff": "chaos",
+   "price": 4040000,
+   "src": "s813"
+  },
+  {
+   "boss": "피에르",
+   "diff": "chaos",
+   "price": 4080000,
+   "src": "s813"
+  },
+  {
+   "boss": "반반",
+   "diff": "chaos",
+   "price": 4070000,
+   "src": "s813"
+  },
+  {
+   "boss": "블러디퀸",
+   "diff": "chaos",
+   "price": 4070000,
+   "src": "s813"
+  },
+  {
+   "boss": "벨룸",
+   "diff": "chaos",
+   "price": 4640000,
+   "src": "s813"
+  },
+  {
+   "boss": "매그너스",
+   "diff": "hard",
+   "price": 4280000,
+   "src": "s813"
+  },
+  {
+   "boss": "벨로나",
+   "diff": "easy",
+   "price": 396000000,
+   "src": "s813"
+  },
+  {
+   "boss": "벨로나",
+   "diff": "normal",
+   "price": 824000000,
+   "src": "s813"
+  }
+ ]
+}
