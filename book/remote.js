@@ -20,7 +20,7 @@
     return { req: "mb" + hex(await h("maplebook-remote-req-v1")).slice(0, 30), ack: "mb" + hex(await h("maplebook-remote-ack-v1")).slice(0, 30), sign };
   }
   const sig = async (K, parts) => hex(await crypto.subtle.sign("HMAC", K.sign, enc.encode(parts.join("|")))).slice(0, 32);
-  const hm = (iso) => { const d = new Date(Math.ceil(Date.parse(iso) / 60e3) * 60e3 + 9 * 3600e3); // 분 올림 return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`; };
+  const hm = (iso) => { const d = new Date(Math.ceil(Date.parse(iso) / 60e3) * 60e3 + 9 * 3600e3); /* 분 올림 */ return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`; };
 
   function box() {
     let el = $("#pc-sync");
@@ -71,8 +71,12 @@
     show("pc", "PC에 갱신을 요청하는 중");
     const ac = new AbortController(); const to = setTimeout(() => ac.abort(), 25e3);
     try {
-      const r = await fetch(`${PIPE}/${K.req}`, { method: "POST", body: JSON.stringify(msg), headers: { "Content-Type": "text/plain" }, signal: ac.signal });
-      if (!r.ok) throw new Error(String(r.status));
+      // 요청 주소는 10분 칸마다 바뀐다(중계에 남은 끊긴 연결이 한 주소를 막아도 다른 칸으로 닿게). 지금 칸과 다음 칸에 함께 보낸다.
+      const w = Math.floor(Date.now() / 600000);
+      const body = JSON.stringify(msg);
+      const one = (x) => fetch(`${PIPE}/${K.req}-${x}`, { method: "POST", body, headers: { "Content-Type": "text/plain" }, signal: ac.signal })
+        .then((r) => { if (!r.ok) throw new Error(String(r.status)); return r; });
+      await Promise.any([one(w), one(w + 1)]).catch((e) => { throw (e.errors && e.errors[0]) || e; });
       if (!S.got) show("pc", "PC에 요청이 닿았어요");
     } catch (e) {
       stop();
