@@ -1,7 +1,7 @@
 // 메이플 참고서 화면. 잠긴 자료(book-data 가지)를 링크 # 뒤의 열쇠로 이 브라우저 안에서만 풀어 보여준다.
 (function () {
   "use strict";
-  const C = window.BookCalc, E = window.BookEnh;
+  const C = window.BookCalc, E = window.BookEnh, SUN = window.BookSunday;
   const OWNER = "kdw31313-dev", REPO = "maple-timer", BR = "book-data", FILE = "book.enc.json";
   const LS = { key: "maplebook.k", party: "maplebook.party", ui: "maplebook.ui", board: "maplebook.board", spec: "maplebook.spec", exp: "maplebook.exp" };
   const H = { hourly: 4.5, daily: 30, auction: 13, notice: 8 };
@@ -308,7 +308,7 @@
     const mine = k.missing ? "숙제 자료 없음" : !k.registered ? "스케줄러 등록 안 됨"
       : [k.daily && `일일 ${k.daily.left ? k.daily.left + "개 남음" : "끝"}`, k.weekly && `주간 ${k.weekly.left ? k.weekly.left + "개 남음" : "끝"}`, k.boss && `주간 보스 ${C.bossText(k.boss)}`, k.monthly && k.monthly.left && `월간 보스 ${k.monthly.left}개 남음`].filter(Boolean).join(" · ");
     const head = `<section class="card a-hero">${heroHtml(c)}<p class="note">${esc(mine)} <button class="more" data-go="todo">숙제 자세히</button></p></section>`;
-    return `<div class="home">${head}${boardHtml()}${money}${aucCard}${unpaidCard}</div>`;
+    return `${SUN.line(state.data.sunday, Date.now(), esc)}<div class="home">${head}${boardHtml()}${money}${aucCard}${unpaidCard}</div>`;
   }
 
   // ---------- 1. 내 캐릭터 ----------
@@ -829,7 +829,9 @@
   // ---------- 7. 공지·이벤트 ----------
   function renderNews() {
     const n = state.data.notices; const d = n && n.data;
-    let h = `<h3 style="margin-top:0">진행 중인 이벤트 ${when(n, H.notice)}</h3>`;
+    const sun = state.data.sunday;
+    let h = SUN.card(sun, Date.now(), { esc, when: when(sun, H.notice), stale: !sun || sun.ok === false || C.freshness(sun.fetchedAt, H.notice).state === "old" });
+    h += `<h3 style="margin-top:0">진행 중인 이벤트 ${when(n, H.notice)}</h3>`;
     const now = Date.now();
     const li = (x, right) => `<li>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>` : esc(x.title)}<span>${right}</span></li>`;
     h += !d || !d.events ? `<p class="dim">자료 없음</p>` : `<ul class="news">${d.events.map((x) => {
