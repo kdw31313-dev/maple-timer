@@ -61,6 +61,9 @@
 
   async function start() {
     linkKey = C.keyFromHash(location.hash) || linkKey;
+    // #c=<캐릭터>&t=<탭>: 그 캐릭터·탭으로 바로 연다(위젯 앱). 없으면 지금처럼.
+    const nav = C.navFromHash(location.hash);
+    if (nav) { if (nav.c) { state.sel = nav.c; state.slot = null; } if (nav.t) state.tab = nav.t; }
     const saved = store.get(LS.key);
     if (location.hash) history.replaceState(null, "", location.pathname + location.search); // 주소창에서 열쇠 지우기
     showOpenHelp();
@@ -937,6 +940,13 @@
     store.clear(); linkKey = null; state.data = null; $("#app").hidden = true; $("#btn-forget").hidden = true; $("#btn-reload").hidden = true; $("#intro").hidden = false;
     status("이 기기에서 지웠어요."); showOpenHelp();
   });
-  window.addEventListener("hashchange", () => { if (C.keyFromHash(location.hash)) start(); });
+  window.addEventListener("hashchange", () => {
+    if (C.keyFromHash(location.hash)) { start(); return; }
+    // 이미 열린 화면에서 캐릭터·탭만 바뀌면 자료를 다시 받지 않고 바로 옮긴다
+    const nav = C.navFromHash(location.hash); if (!nav) return;
+    history.replaceState(null, "", location.pathname + location.search);
+    if (nav.c) { state.sel = nav.c; state.slot = null; } if (nav.t) state.tab = nav.t;
+    if (state.data) { render(); window.scrollTo({ top: 0 }); } else start();
+  });
   start();
 })();

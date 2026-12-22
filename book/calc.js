@@ -178,6 +178,18 @@
     const m = /(?:^#|&)k=([A-Za-z0-9_-]{43})(?:&|$)/.exec(String(hash || ""));
     return m ? m[1] : null;
   }
+  // # 뒤의 이동 값: c=<캐릭터 구분값>, t=<탭>. 위젯 앱이 "그 캐릭터 숙제" 같은 칸으로 바로 열 때 쓴다(열쇠와 함께 # 뒤로만).
+  const NAV_TABS = ["home", "char", "todo", "money", "auction", "grow", "news"];
+  function navFromHash(hash) {
+    const h = String(hash || "").replace(/^#/, ""), out = {};
+    for (const part of h.split("&")) {
+      const i = part.indexOf("="); if (i < 1) continue;
+      const k = part.slice(0, i), v = part.slice(i + 1);
+      if (k === "c" && /^[A-Za-z0-9_-]{1,40}$/.test(v)) out.c = v;
+      else if (k === "t" && NAV_TABS.includes(v)) out.t = v;
+    }
+    return out.c || out.t ? out : null;
+  }
   function b64urlToBytes(s) {
     const b = String(s).replace(/-/g, "+").replace(/_/g, "/");
     const bin = (typeof atob === "function" ? atob : (x) => Buffer.from(x, "base64").toString("binary"))(b + "===".slice((b.length + 3) % 4));
@@ -590,7 +602,7 @@
     return (list || []).filter((e) => e && (!e.start || e.start <= today) && (!e.end || e.end >= today));
   }
 
-  const api = { DIFF, CYCLE, korStat, meso, power, freshness, agoText, kstText, taskState, homework, weeklyBoss, monthlyBoss, bossText, boardCounts, boardDefault, boardPick, priceIndex, bossIncome, splitUpload, keyFromHash, b64urlToBytes, isReboot, isChallengers,
+  const api = { navFromHash, DIFF, CYCLE, korStat, meso, power, freshness, agoText, kstText, taskState, homework, weeklyBoss, monthlyBoss, bossText, boardCounts, boardDefault, boardPick, priceIndex, bossIncome, splitUpload, keyFromHash, b64urlToBytes, isReboot, isChallengers,
     BOSS_DEF, DEF_DEFAULT, LINES, dealIndex, critMul, defMul, specChange, specLines, SET_RULES, setOf, parseSetText, setStep, potSum, condPot, swapEstimate, isSeedRing, dayDiff, nextLevel, splitRuns, battleStats, battleCompare,
     EXP_MIN, EXP_MAX, AQ, GQ, EPIC, expLevel, reqRatio, expDay, expUnlocks, burnExtra, expDays, expRuns, expFromSched, liveEvents };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.BookCalc = api;
