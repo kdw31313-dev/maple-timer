@@ -101,7 +101,8 @@
     const box = $("#open-help"); if (!box) return;
     const android = /Android/i.test(navigator.userAgent);
     let h = "";
-    if (appKind) h = `<span>${appKind === "telegram" ? "텔레그램" : "앱"} 안에서 열렸어요. 여기 저장한 열쇠는 크롬에 없어요</span>${android ? '<button class="btn" data-open="chrome">크롬으로 열기</button>' : ""}${store.get(LS.key) || linkKey ? '<button class="more" data-open="copy">전용 링크 복사</button>' : ""}`;
+    if (appKind === "webview") h = ""; // 위젯 앱 등: 크롬으로 열기·링크 복사·홈 화면 안내 모두 숨김
+    else if (appKind) h = `<span>${appKind === "telegram" ? "텔레그램" : "앱"} 안에서 열렸어요. 여기 저장한 열쇠는 크롬에 없어요</span>${android ? '<button class="btn" data-open="chrome">크롬으로 열기</button>' : ""}${store.get(LS.key) || linkKey ? '<button class="more" data-open="copy">전용 링크 복사</button>' : ""}`;
     else if (state.data && !standalone() && !store.get(LS2.hint) && (installEvent || android)) h = installEvent
       ? '<span>홈 화면에 두면 바로 열려요</span><button class="btn" data-open="install">추가</button><button class="more" data-open="hide">안 볼래요</button>'
       : '<span>브라우저 메뉴의 ‘홈 화면에 추가’를 누르면 앱처럼 바로 열려요</span><button class="more" data-open="hide">안 볼래요</button>';

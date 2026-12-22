@@ -131,10 +131,11 @@
     const m = /[#&]k=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/.exec(s);
     return m ? m[1] : /^[A-Za-z0-9_-]{43}$/.test(s) ? s : null;
   }
-  // 앱 안에 든 브라우저인지: "telegram" / "app" / null
+  // 앱 안에 든 브라우저인지: "telegram" / "app"(이름이 확인된 다른 앱) / "webview"(이름 없는 앱 화면, 우리 위젯 앱 포함: 안내를 띄우지 않음) / null
   function inApp(ua, w) {
-    if ((w && (w.TelegramWebviewProxy || w.TelegramWebview)) || /Telegram/i.test(ua || "")) return "telegram";
-    return /;\s*wv\)/.test(ua || "") ? "app" : null;
+    if ((w && (w.TelegramWebviewProxy || w.TelegramWebview)) || /Telegram/i.test(ua || "") || /^android-app:\/\/org\.telegram\./.test((w && w.document && w.document.referrer) || "")) return "telegram";
+    if (/KAKAOTALK|NAVER\(inapp|Instagram|FBAN|FBAV|\bLine\//i.test(ua || "")) return "app";
+    return /;\s*wv\)/.test(ua || "") ? "webview" : null;
   }
   // 안드로이드에서 크롬으로 넘기는 주소. 열쇠는 이 기기 안에서 크롬으로만 건네진다.
   function chromeIntent(host, path, key) {
