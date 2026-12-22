@@ -67,7 +67,7 @@
     return s;
   }
   const delta = (a, b) => { if (a == null || b == null || a === b) return ""; const d = a - b; return ` <small class="${d > 0 ? "good" : "up"}">${d > 0 ? "+" : "−"}${Math.abs(d).toLocaleString("ko-KR")}</small>`; };
-  const man = (v) => { if (v == null) return dash; const e = Math.floor(v / 1e8), m = Math.floor((v % 1e8) / 1e4); return esc((e ? e + "억 " : "") + (m ? m.toLocaleString("ko-KR") + "만" : e ? "" : String(v))); };
+  const man = (v) => { if (v == null) return dash; const j = Math.floor(v / 1e12), e = Math.floor((v % 1e12) / 1e8), m = Math.floor((v % 1e8) / 1e4); return esc(((j ? j + "조 " : "") + (e ? e + "억 " : "") + (m ? m.toLocaleString("ko-KR") + "만" : j || e ? "" : String(v))).trim()); };
   const pctBar = (p) => `<span class="sc-bar"><i style="width:${Math.max(0, Math.min(100, Number(p) || 0))}%"></i></span>`;
 
   // ---------- 칸 그리기 ----------
@@ -91,38 +91,60 @@
       <details class="fold"${st.open.boss ? " open" : ""} data-sc-fold="boss"><summary>보스컷 · 혼자 잡을 수 있음 ${solo}/${bosses.length}</summary><div class="sc-bosses">${rows}</div>
       <p class="note">%는 그 보스 컷 대비 내 환산. 보스 시간 ${esc((d.setting && d.setting.bossTime) || "–")} 기준</p></details>${eff}</div>`;
   }
-  function stepsList(list, n) {
-    return `<ol class="sc-steps">${list.slice(0, n).map((s) => `<li><span>${esc(s.name)}</span><b>${s.lv == null || s.lv === 0 ? "" : esc(s.lv) + (/^스타포스|성/.test(s.name) ? "성" : "")}</b></li>`).join("")}</ol>`;
+  // 단위는 항목 종류(사이트 칸의 색·그림 종류)로만 붙인다. 종류를 모르는 예전 자료는 숫자만.
+  const lvText = (s) => (s.lv == null || s.lv === 0 ? "" : s.unit === "" ? "" : esc(s.lv) + (s.unit ? esc(s.unit) : ""));
+  function stepsList(list, n, from) {
+    return `<ol class="sc-steps"${from ? ` style="counter-reset:s ${from}"` : ""}>${list.slice(0, n).map((s) => `<li><span>${esc(s.name)}</span><b>${lvText(s)}</b></li>`).join("")}</ol>`;
   }
   function specHtml(c) {
     const s = c.spec, d = s && s.data;
     if (!d) return `<div class="sc-part"><h4>스펙업 순서 <span>${when(s)}</span></h4><p class="dim">${esc((s && s.error) || "아직 가져온 값이 없어요")}</p></div>`;
+    const TOP = 5;
     return `<div class="sc-part"><h4>스펙업 순서 <span>${when(s)}</span></h4>
-      <p class="note sc-lead">지금 추천 구간 ${esc(d.nowCount)}개 중 앞 10개 (숫자는 올릴 목표 단계)</p>${stepsList(d.steps, 10)}
-      ${d.steps.length > 10 ? `<details class="fold"><summary>더 보기 (${d.steps.length - 10}개)</summary>${stepsList(d.steps.slice(10), 30)}</details>` : ""}</div>`;
+      <p class="note sc-lead">위에서부터 하면 좋아요. 오른쪽은 올릴 목표</p>${stepsList(d.steps, TOP)}
+      ${d.steps.length > TOP ? `<details class="fold"${st.open.spec ? " open" : ""} data-sc-fold="spec"><summary>더 보기 (${d.steps.length - TOP}개)</summary>${stepsList(d.steps.slice(TOP), 35, TOP)}</details>` : ""}</div>`;
+  }
+  // 접힌 칸: 제목 줄에 핵심 숫자 하나만, 누르면 펼침
+  function foldPart(key, title, sumExtra, sec, body) {
+    return `<div class="sc-part"><details class="fold sc-pf"${st.open[key] ? " open" : ""} data-sc-fold="${key}"><summary><b>${title}</b>${sumExtra ? ` <span class="sc-sum">${sumExtra}</span>` : ""}</summary>
+      <div><p class="note sc-when">${when(sec)}</p>${body}</div></details></div>`;
+  }
+  function linkHtml(l) {
+    if (!l || !l.best || !l.best.length) return "";
+    const nm = (x) => esc(x[0]) + (x[1] != null ? ` ${esc(x[1])}` : "");
+    const df = l.diff;
+    let h = `<div class="sc-link"><h5>추천 링크 구성 <small>${l.best.length}개</small></h5>`;
+    if (df && df.comparable) {
+      if (df.same) h += `<p class="muted">지금 링크가 추천과 같아요</p>`;
+      else {
+        if (df.add.length) h += `<p><span class="sc-in">넣을 것</span>${df.add.map(nm).join(", ")}</p>`;
+        if (df.remove.length) h += `<p><span class="sc-out">뺄 것</span>${df.remove.map(nm).join(", ")}</p>`;
+        if (df.change.length) h += `<p><span class="sc-chg">레벨 바꿀 것</span>${df.change.map((x) => `${esc(x[0])} ${esc(x[1])} → ${esc(x[2])}`).join(", ")}</p>`;
+      }
+      h += `<details class="fold"><summary>추천 구성 전체</summary><p class="sc-linkall">${l.best.map(nm).join(", ")}</p></details>`;
+    } else h += `<p class="sc-linkall">${l.best.map(nm).join(", ")}</p><p class="note">지금 구성과 비교할 수 없어 추천 구성만 보여요 (이름 옆 숫자는 링크 레벨)</p>`;
+    return h + `</div>`;
   }
   function optHtml(c) {
     const o = c.optimizer, d = o && o.data;
-    if (!d) return `<div class="sc-part"><h4>보스세팅 최적화 <span>${when(o)}</span></h4><p class="dim">${esc((o && o.error) || "아직 가져온 값이 없어요")}</p></div>`;
+    if (!d) return foldPart("opt", "보스세팅 최적화", `<span class="tag fail">갱신 못 함</span>`, o, `<p class="dim">${esc((o && o.error) || "아직 가져온 값이 없어요")}</p>`);
     const ch = [];
     for (const g of d.groups || []) for (const [k, a, b] of g.rows) if (a !== b) ch.push(`<div><span>${esc(g.title)} ${esc(k)}</span><b>${esc(a)} → ${esc(b)}</b></div>`);
-    const lc = JSON.stringify(d.link && d.link.cur), lb = JSON.stringify(d.link && d.link.best);
-    if (d.link && lc !== lb) ch.push(`<div class="sc-wrap"><span>링크</span><b>${esc((d.link.best || []).map(([n, l]) => n + (l != null ? " " + l : "")).join(", ") || "–")}</b></div>`);
-    return `<div class="sc-part"><h4>보스세팅 최적화 <span>${when(o)}</span></h4>
-      <div class="figs"><div class="fig"><span>추천대로 바꾸면 최종 데미지</span><b class="sc-num">${d.gain > 0 ? "+" : ""}${esc(d.gain)}%</b></div></div>
-      ${ch.length ? `<div class="sc-kv">${ch.join("")}</div>` : `<p class="muted">지금 설정이 추천과 같아요</p>`}
-      <p class="note">하이퍼·유니온·보약·링크만 비교. 현재 → 추천</p></div>`;
+    const body = `${ch.length ? `<p class="note sc-lead">하이퍼·유니온·보약 (지금 → 추천)</p><div class="sc-kv">${ch.join("")}</div>` : `<p class="muted">하이퍼·유니온·보약은 지금이 추천과 같아요</p>`}${linkHtml(d.link)}`;
+    return foldPart("opt", "보스세팅 최적화", `바꾸면 최종 데미지 <b class="sc-num">${d.gain > 0 ? "+" : ""}${esc(d.gain)}%</b>${o.ok === false ? ' <span class="tag fail">갱신 못 함</span>' : ""}`, o, body);
   }
   function hexaHtml(c) {
     const h = c.hexa, d = h && h.data;
-    if (!d) return `<div class="sc-part"><h4>헥사코어 순서 <span>${when(h)}</span></h4><p class="dim">${esc((h && h.error) || "아직 가져온 값이 없어요")}</p></div>`;
+    if (!d) return foldPart("hexa", "헥사코어 순서", `<span class="tag fail">갱신 못 함</span>`, h, `<p class="dim">${esc((h && h.error) || "아직 가져온 값이 없어요")}</p>`);
     const p = d.progress || {};
     const pr = (lab, x) => (x ? `<div class="sc-prog"><span>${lab}</span>${pctBar(x.pct)}<b>${n0(x.cur)} / ${n0(x.total)}</b><small>${esc(x.pct)}%</small></div>` : "");
     const cores = (d.cores || []).map((x) => `<tr><td>${esc(x.name)}</td><td>${esc(x.type)}</td><td class="n">${esc(x.lv)}</td><td class="n">${x.needErda == null ? dash : n0(x.needErda)}</td><td class="n">${x.needPiece == null ? dash : n0(x.needPiece)}</td></tr>`).join("");
-    return `<div class="sc-part"><h4>헥사코어 순서 <span>${when(h)}</span></h4>
-      ${pr("솔 에르다", p.erda)}${pr("솔 에르다 조각", p.piece)}
-      <p class="note sc-lead">다음에 올릴 순서 (숫자는 목표 레벨)</p>${stepsList(d.steps, 8)}
-      <details class="fold"><summary>코어별 지금 레벨과 30레벨까지 필요한 양</summary><div class="tw"><table><thead><tr><th>코어</th><th>종류</th><th>레벨</th><th>에르다</th><th>조각</th></tr></thead><tbody>${cores}</tbody></table></div></details></div>`;
+    const nx = d.steps[0];
+    const body = `${pr("솔 에르다", p.erda)}${pr("솔 에르다 조각", p.piece)}
+      <p class="note sc-lead">다음에 올릴 순서 (오른쪽은 목표 레벨)</p>${stepsList(d.steps, 8)}
+      <details class="fold"><summary>코어별 지금 레벨과 30레벨까지 필요한 양</summary><div class="tw"><table><thead><tr><th>코어</th><th>종류</th><th>레벨</th><th>에르다</th><th>조각</th></tr></thead><tbody>${cores}</tbody></table></div></details>`;
+    const sum = `${p.erda ? `진행 ${esc(p.erda.pct)}%` : ""}${nx ? ` · 다음 ${esc(nx.name.split("/")[0])} ${esc(nx.lv)}레벨` : ""}${h.ok === false ? ' <span class="tag fail">갱신 못 함</span>' : ""}`;
+    return foldPart("hexa", "헥사코어 순서", sum, h, body);
   }
   function settingText(c) {
     const s = [];
@@ -149,11 +171,20 @@
       if (party.length) L.push(`파티: ${party.reverse().join(", ")}`);
     }
     const sp = c.spec && c.spec.data;
-    if (sp) L.push("스펙업 순서: " + sp.steps.slice(0, 10).map((s, i) => `${i + 1}.${s.name}${s.lv ? " " + s.lv : ""}`).join(" "));
+    if (sp) L.push("스펙업 순서: " + sp.steps.slice(0, 10).map((s, i) => `${i + 1}.${s.name}${lvText(s) ? " " + lvText(s) : ""}`).join(" "));
     const op = c.optimizer && c.optimizer.data;
-    if (op) { const ch = []; for (const g of op.groups) for (const [k, a, b] of g.rows) if (a !== b) ch.push(`${g.title} ${k} ${a}→${b}`); L.push(`최적화 +${op.gain}%${ch.length ? ": " + ch.join(", ") : " (지금과 같음)"}`); }
+    if (op) {
+      const ch = []; for (const g of op.groups) for (const [k, a, b] of g.rows) if (a !== b) ch.push(`${g.title} ${k} ${a}→${b}`);
+      const df = op.link && op.link.diff;
+      if (df && df.comparable && !df.same) {
+        if (df.add.length) ch.push("링크 넣기 " + df.add.map((x) => x[0]).join("·"));
+        if (df.remove.length) ch.push("링크 빼기 " + df.remove.map((x) => x[0]).join("·"));
+        if (df.change.length) ch.push("링크 레벨 " + df.change.map((x) => `${x[0]} ${x[1]}→${x[2]}`).join("·"));
+      }
+      L.push(`보스세팅 최적화 +${op.gain}%${ch.length ? ": " + ch.join(", ") : " (지금과 같음)"}`);
+    }
     const hx = c.hexa && c.hexa.data;
-    if (hx) L.push(`헥사: 에르다 ${hx.progress.erda.cur}/${hx.progress.erda.total} · 다음 ${hx.steps.slice(0, 5).map((s) => s.name + " " + s.lv).join(", ")}`);
+    if (hx) L.push(`헥사: 에르다 ${hx.progress.erda.cur}/${hx.progress.erda.total} · 다음 ${hx.steps.slice(0, 5).map((s) => s.name + " " + s.lv + "레벨").join(", ")}`);
     const at = c.result && c.result.fetchedAt;
     L.push(`기준 ${at ? C.kstText(at) : "–"} · 출처 메이플 스카우터 · 계산 기준: ${settingText(c)}`);
     return L.join("\n");
@@ -174,7 +205,7 @@
     return `<section class="card sc" id="scouter-box">
       <div class="sec-h"><h3>메이플 스카우터 분석 <span class="when">${esc(c.name)}</span></h3><button class="more" data-sc="copy">복사</button></div>
       ${blocked}
-      <div class="sc-grid">${resultHtml(c)}${optHtml(c)}${specHtml(c)}${hexaHtml(c)}</div>
+      <div class="sc-grid">${resultHtml(c)}${specHtml(c)}</div><div class="sc-folds">${optHtml(c)}${hexaHtml(c)}</div>
       <div class="sc-foot"><p class="note">출처: 메이플 스카우터 화면의 계산 결과를 내 PC가 하루 두 번(그리고 능력치·장비가 바뀌면) 가져와요. 게임·사이트 값과 다를 수 있어요</p>
       <p class="note">계산 기준: ${esc(settingText(c))}</p>
       <div class="sc-links"><span>원본 화면 열기</span>${links}</div>
