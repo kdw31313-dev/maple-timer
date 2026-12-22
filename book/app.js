@@ -1,9 +1,9 @@
 // 메이플 참고서 화면. 잠긴 자료(book-data 가지)를 링크 # 뒤의 열쇠로 이 브라우저 안에서만 풀어 보여준다.
 (function () {
   "use strict";
-  const C = window.BookCalc, E = window.BookEnh;
+  const C = window.BookCalc, E = window.BookEnh, SUN = window.BookSunday;
   const OWNER = "kdw31313-dev", REPO = "maple-timer", BR = "book-data", FILE = "book.enc.json";
-  const LS = { key: "maplebook.k", party: "maplebook.party", ui: "maplebook.ui", board: "maplebook.board", spec: "maplebook.spec" };
+  const LS = { key: "maplebook.k", party: "maplebook.party", ui: "maplebook.ui", board: "maplebook.board", spec: "maplebook.spec", exp: "maplebook.exp" };
   const H = { hourly: 4.5, daily: 30, auction: 13, notice: 8 };
   const TABS = ["home", "char", "todo", "money", "auction", "grow", "news"];
   const $ = (s) => document.querySelector(s);
@@ -308,7 +308,7 @@
     const mine = k.missing ? "숙제 자료 없음" : !k.registered ? "스케줄러 등록 안 됨"
       : [k.daily && `일일 ${k.daily.left ? k.daily.left + "개 남음" : "끝"}`, k.weekly && `주간 ${k.weekly.left ? k.weekly.left + "개 남음" : "끝"}`, k.boss && `주간 보스 ${C.bossText(k.boss)}`, k.monthly && k.monthly.left && `월간 보스 ${k.monthly.left}개 남음`].filter(Boolean).join(" · ");
     const head = `<section class="card a-hero">${heroHtml(c)}<p class="note">${esc(mine)} <button class="more" data-go="todo">숙제 자세히</button></p></section>`;
-    return `<div class="home">${head}${boardHtml()}${money}${aucCard}${unpaidCard}</div>`;
+    return `${SUN.line(state.data.sunday, Date.now(), esc)}<div class="home">${head}${boardHtml()}${money}${aucCard}${unpaidCard}</div>`;
   }
 
   // ---------- 1. 내 캐릭터 ----------
@@ -525,7 +525,7 @@
 
 
   // ---------- 6. 성장: 스펙업 · 연무장 · 성장 기록 · 강화 기록 ----------
-  const SUBS = [["spec", "스펙업"], ["battle", "연무장"], ["growth", "성장 기록"], ["enh", "강화 기록"]];
+  const SUBS = [["spec", "스펙업"], ["battle", "연무장"], ["growth", "성장 기록"], ["exp", "경험치"], ["enh", "강화 기록"]];
   const pct = (x, d) => (x == null || !isFinite(x) ? "–" : (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(d == null ? 2 : d) + "%");
   function specPrefs() { let p = {}; try { p = JSON.parse(store.get(LS.spec) || "{}") || {}; } catch {} return { def: Number(p.def) > 0 ? Number(p.def) : C.DEF_DEFAULT, sizes: p.sizes || {} }; }
   function saveSpecPrefs(p) { store.set(LS.spec, JSON.stringify(p)); }
@@ -537,7 +537,7 @@
   function renderGrow() {
     if (!SUBS.some(([k]) => k === state.sub)) state.sub = "spec";
     const nav = `<div class="seg" role="tablist">${SUBS.map(([k, l]) => `<button role="tab" data-sub="${k}" class="${state.sub === k ? "on" : ""}" aria-selected="${state.sub === k}">${l}</button>`).join("")}</div>`;
-    const body = { spec: renderSpec, battle: renderBattle, growth: renderGrowth, enh: renderLog }[state.sub]();
+    const body = { spec: renderSpec, battle: renderBattle, growth: renderGrowth, exp: renderExp, enh: renderLog }[state.sub]();
     return nav + body;
   }
 
@@ -687,10 +687,151 @@
     return h;
   }
 
+  // 경험치 계산. 콘텐츠 수치는 exp-data.json(메이플로드 수치, 허락받아 사용). 고른 값은 이 기기에만 저장한다.
+  function expData() {
+    if (state.expData || state.expLoading) return state.expData;
+    state.expLoading = true;
+    fetch("exp-data.json?v=20261223-1", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => {
+      state.expData = d || { failed: true }; state.expLoading = false;
+      if (state.tab === "grow" && state.sub === "exp") render();
+    });
+    return null;
+  }
+  function expPrefsAll() { try { return JSON.parse(store.get(LS.exp) || "{}") || {}; } catch { return {}; } }
+  function expPrefs(c, D) {
+    const all = expPrefsAll(); const p = (all.c && all.c[c.id]) || {};
+    const lv = Number(levelOf(c));
+    const plan = p.plan || C.expFromSched(D, c.sched && c.sched.data);
+    if (!p.plan && !plan.fromSched) { plan.aq = C.AQ.slice(); plan.gq = C.GQ.slice(); }
+    if (plan.auto == null) plan.auto = true;
+    return { target: Number(p.target) > lv ? Number(p.target) : Math.min(C.EXP_MAX, lv + 1), plan, burn: p.burn || { on: false, end: "" }, custom: p.custom || {}, saved: !!p.plan };
+  }
+  function saveExpPrefs(c, p) {
+    const all = expPrefsAll(); all.c = all.c || {};
+    all.c[c.id] = { target: p.target, plan: p.plan, burn: p.burn, custom: p.custom };
+    store.set(LS.exp, JSON.stringify(all));
+  }
+  const nm = (D, k) => (D.names && D.names[k]) || k;
+  const p4 = (x) => (x == null || !isFinite(x) ? "–" : x >= 10 ? x.toFixed(2) + "%" : x >= 1 ? x.toFixed(3) + "%" : x.toFixed(4) + "%");
+  const dshort = (d) => d.slice(2).replace(/-/g, "/");
+  function renderExp() {
+    const c = selChar(); if (!c) return `<p class="dim">고를 캐릭터가 없어요.</p>`;
+    const D = expData();
+    let h = `<div class="sec-h"><h2>${esc(nameOf(c))} 경험치 계산</h2><span class="when">수치 출처 · 메이플로드</span></div>`;
+    if (!D) return h + `<p class="dim">수치를 불러오는 중…</p>`;
+    if (D.failed) return h + `<p class="warn">경험치 수치 파일을 못 불러왔어요. 잠시 뒤 다시 열어 보세요</p>`;
+    const b = c.basic && c.basic.data; const L = Number(b && b.level), rate = Number(b && b.expRate) || 0;
+    if (!(L >= C.EXP_MIN && L < C.EXP_MAX)) return h + `<p class="dim">${L >= C.EXP_MAX ? "300레벨부터는 콘텐츠 수치가 없어 계산하지 않아요" : "260레벨 아래는 수치를 아직 담지 않았어요"}</p>`;
+    const pf = expPrefs(c, D), plan = Object.assign({}, pf.plan, { newAt: C.expUnlocks(D), fromLv: L, huntLv: L });
+    const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+    const T = pf.target;
+    const start = { level: L, rate };
+    const x = C.expLevel(D, L);
+    // 1) 숙제만 2) 숙제+사냥 3) 최근 실제 속도
+    const homePlan = Object.assign({}, plan, { huntH: 0 });
+    const home = C.expDays(D, start, T, homePlan, { today, burn: pf.burn });
+    const withHunt = plan.huntH > 0 && plan.huntPct > 0 ? C.expDays(D, start, T, plan, { today, burn: pf.burn }) : null;
+    const s = c.growth && c.growth.series;
+    const nl = s && s.length ? C.nextLevel(s, s[s.length - 1][0]) : { why: "성장 기록이 없어요(주요 4명만 쌓아요)" };
+    const real = nl.perDay > 0 ? C.expDays(D, start, T, null, { today, burn: pf.burn, fixed: { level: L, perDay: nl.perDay } }) : null;
+    const dayNow = C.expDay(D, L, homePlan, new Date(today + "T00:00:00Z").getUTCDay());
+    const fig = (label, r, sub) => `<div class="fig"><span>${label}</span>${r && r.days ? `<b>${esc(dshort(r.date))} · ${esc(r.days.toLocaleString("ko-KR"))}일</b>` : `<b class="dim">계산 안 함</b>`}<span>${esc(r && r.days ? sub : (r && r.why) || sub)}</span></div>`;
+    const tOpts = []; for (let t = L + 1; t <= C.EXP_MAX; t++) tOpts.push(`<option value="${t}"${t === T ? " selected" : ""}>${t}</option>`);
+    h += `<section class="card"><div class="calc xp-ctl"><label>지금<b>레벨 ${esc(L)} · ${esc(rate.toFixed(3))}%</b></label><label>목표 레벨<select id="xp-target">${tOpts.join("")}</select></label></div>
+      <div class="figs">${fig("최근 실제 속도로", real, nl.perDay > 0 ? `하루 +${nl.perDay.toFixed(2)}% (최근 7일)` : nl.why)}
+      ${fig("숙제만 했을 때", home, dayNow ? `하루 +${dayNow.total.toFixed(3)}% (지금 레벨)` : "")}
+      ${withHunt ? fig("숙제 + 사냥", withHunt, `사냥 하루 ${plan.huntH}시간`) : ""}</div>
+      <p class="note">실제 속도는 지난 7일 평균 경험치(같은 양)를 그대로 이어 간다고 보고, 레벨이 오르면 필요한 경험치에 맞춰 줄여요. 숙제 계산은 아래에서 고른 것만 더해요</p></section>`;
+    // 숙제 고르기
+    const unlock = C.expUnlocks(D);
+    const qrow = (k, group) => {
+      const val = x[group] && x[group][k]; const on = (plan[group] || []).includes(k);
+      if (!(val > 0)) return unlock[k] ? `<label class="xp-q off"><input type="checkbox" data-xpq="${group}:${k}"${on ? " checked" : ""}> ${esc(nm(D, k))} <small>${esc(unlock[k])}레벨부터</small></label>` : "";
+      return `<label class="xp-q"><input type="checkbox" data-xpq="${group}:${k}"${on ? " checked" : ""}> ${esc(nm(D, k))} <small>${esc(p4(val))}</small></label>`;
+    };
+    const epicSel = (k) => {
+      const val = x.epic && x.epic[k]; const m = (plan.epic || {})[k] || "";
+      const opts = [["", "안 함"], ["1배", "1배"], ["4배", "4배"], ["8배", "8배"]].map(([vv, l]) => `<option value="${vv}"${vv === m ? " selected" : ""}>${l}</option>`).join("");
+      return `<label class="xp-e">${esc(nm(D, k))} <small>${val > 0 ? esc(p4(val)) : "아직 못 들어가요"}</small><select data-xpe="${k}"${val > 0 ? "" : " disabled"}>${opts}</select></label>`;
+    };
+    const mpBest = Math.max(0, ...Object.values(x.mp || {}).filter((n) => n > 0));
+    const mpKey = Object.keys(x.mp || {}).find((k) => x.mp[k] === mpBest);
+    h += `<h3>하루 숙제 ${pf.saved ? `<span class="when">이 기기에 저장한 선택</span>` : plan.fromSched ? `<span class="when">스케줄러 등록 숙제로 골랐어요</span>` : `<span class="when">스케줄러 등록이 없어 일일 퀘스트를 모두 골랐어요</span>`}</h3>
+      <section class="card"><p class="sub">아케인리버 일일 퀘스트</p><div class="xp-qs">${C.AQ.map((k) => qrow(k, "aq")).join("")}</div>
+      <p class="sub">그란디스 일일 퀘스트</p><div class="xp-qs">${C.GQ.map((k) => qrow(k, "gq")).join("")}</div>
+      <label class="xp-chk"><input type="checkbox" data-xpo="auto"${plan.auto ? " checked" : ""}> 레벨이 올라 새 지역이 열리면 그 일일 퀘스트도 더하기</label>
+      <div class="calc"><label>몬스터파크(하루 몇 판)<input type="number" min="0" max="14" inputmode="numeric" data-xpn="mpRuns" value="${esc(plan.mpRuns || 0)}"></label>
+      <label>몬스터파크 배율<select data-xps="mpMode">${[["normal", "평일 값"], ["sunday", "일요일은 썬데이 ×1.5"], ["special", "매일 스페셜 ×4 (이벤트)"]].map(([vv, l]) => `<option value="${vv}"${(plan.mpMode || "normal") === vv ? " selected" : ""}>${l}</option>`).join("")}</select></label></div>
+      <p class="note">몬스터파크는 지금 레벨에서 가장 많이 주는 ${esc(nm(D, mpKey))} 기준 1판 ${esc(p4(mpBest))}</p></section>
+      <h3>주간 숙제 <span class="when">하루 평균(÷7)으로 나눠 더해요</span></h3>
+      <section class="card"><div class="xp-qs">${C.EPIC.map(epicSel).join("")}</div>
+      <label class="xp-chk"><input type="checkbox" data-xpo="mpx"${plan.mpx ? " checked" : ""}> 익스트림 몬스터파크 <small>${esc(p4(x.mpx))}</small></label>
+      <label class="xp-chk"><input type="checkbox" data-xpo="aqw"${plan.aqw ? " checked" : ""}> 아케인리버 주간 퀘스트 <small>${esc(p4(C.AQ.reduce((a, k) => a + ((x.aqw && x.aqw[k]) || 0), 0)))}</small></label>
+      <p class="note">에픽 던전 4배·8배는 메이플로드 계산처럼 기본의 5배·9배로 셌어요(공식 확인은 못 했어요)</p></section>`;
+    // 사냥·이벤트
+    const growHint = nl.perDay > 0 && dayNow ? Math.max(0, nl.perDay - dayNow.total) : null;
+    h += `<h3>사냥</h3><section class="card"><div class="calc"><label>사냥 1시간에 오르는 %<input type="number" min="0" step="0.01" inputmode="decimal" data-xpn="huntPct" value="${esc(plan.huntPct || "")}" placeholder="입력"></label>
+      <label>하루 사냥 시간<input type="number" min="0" max="24" step="0.5" inputmode="decimal" data-xpn="huntH" value="${esc(plan.huntH || "")}"></label>
+      <label>추가 경험치 %<input type="number" min="0" step="1" inputmode="decimal" data-xpn="addPct" value="${esc(plan.addPct || "")}" placeholder="0"></label></div>
+      ${growHint != null ? `<p class="note">성장 기록으로 보면 숙제 말고 하루 +${esc(growHint.toFixed(2))}%쯤 더 올랐어요. 사냥 시간으로 나눠 넣으면 돼요 <button class="mini" data-xpfill="${esc(growHint.toFixed(4))}">기록으로 채우기(하루 1시간으로)</button></p>` : ""}
+      <p class="note">사냥 %는 지금 레벨 기준이라 레벨이 오르면 필요한 경험치만큼 줄여 셌어요. 추가 경험치 %는 사냥에만 곱했어요. 다른 경험치 효과와 더하는지 곱하는지는 확인하지 못했어요</p></section>`;
+    const evs = C.liveEvents(D.events, today);
+    h += `<details class="fold"${pf.burn.on ? " open" : ""}><summary>버닝·이벤트</summary><div>
+      <label class="xp-chk"><input type="checkbox" data-xpb="on"${pf.burn.on ? " checked" : ""}> 버닝 비욘드: 260~284레벨에서 레벨이 오를 때 1레벨 더</label>
+      <div class="calc"><label>버닝 끝나는 날<input type="date" data-xpb="end" value="${esc(pf.burn.end || "")}"></label></div>
+      <p class="note">끝나는 날이 지나면 저절로 빼고 셌어요. 하이퍼 버닝(200~260)은 이 계산 범위(260 이상) 밖이에요</p>
+      ${evs.length ? `<ul class="plain">${evs.map((e) => `<li>${esc(e.name)} · ${esc(e.start || "")}~${esc(e.end || "")}</li>`).join("")}</ul>` : `<p class="note">지금 수치 파일에 들어 있는 경험치 이벤트는 없어요</p>`}</div></details>`;
+    // 한 번에 오르는 양
+    const runsTo = (fn) => { const n1 = C.expRuns(D, start, L + 1, fn), nt = T > L + 1 ? C.expRuns(D, start, T, fn) : n1; return [n1, nt]; };
+    const row = (label, val, fn, unit) => { if (!(val > 0)) return ""; const [n1, nt] = runsTo(fn); return `<tr><td>${esc(label)}</td><td class="n">${esc(p4(val))}</td><td class="n">${n1 == null ? dash : esc(n1.toLocaleString("ko-KR")) + unit}</td><td class="n">${nt == null ? dash : esc(nt.toLocaleString("ko-KR")) + unit}</td></tr>`; };
+    const head = `<th>콘텐츠</th><th class="n">1번</th><th class="n">다음 레벨까지</th><th class="n">${T}까지</th>`;
+    const em = (D.mult && D.mult.epic) || {};
+    const often = [
+      dayNow && dayNow.parts.quest > 0 ? row("고른 일일 퀘스트 전부(하루)", dayNow.parts.quest, (y, lv) => { const q = C.expDay(D, lv, Object.assign({}, homePlan, { mpRuns: 0, epic: {}, mpx: false, aqw: false })); return q ? q.parts.quest : 0; }, "일") : "",
+      row(`몬스터파크 1판(${nm(D, mpKey)})`, mpBest, (y) => Math.max(0, ...Object.values(y.mp || {}).filter((n) => n > 0)), "판"),
+      ...C.EPIC.map((k) => row(`에픽 던전 ${nm(D, k)} (1배)`, x.epic && x.epic[k], (y) => y.epic && y.epic[k], "주")),
+      row("익스트림 몬스터파크", x.mpx, (y) => y.mpx, "주"),
+    ].join("");
+    const el = x.elixir || {}, ELX = [["e249", "성장의 비약 1 (200~249)"], ["e259", "성장의 비약 2 (200~259)"], ["e269", "성장의 비약 3 (200~269)"], ["e279", "태풍 성장의 비약 (200~279)"], ["e284", "극한 성장의 비약 (200~284)"]];
+    const coupon = [["coupon", "경험치 쿠폰"], ["upper", "상급 경험치 쿠폰"], ["personal", "개인 경험치 쿠폰"]];
+    const rest = [
+      ...ELX.map(([k, l]) => row(l, el[k], (y) => y.elixir && y.elixir[k], "개")),
+      ...coupon.map(([k, l]) => row(`${l} 1000장`, x[k] && x[k][1000], (y) => y[k] && y[k][1000], "번")),
+      row("VIP 사우나 1시간", x.sauna, (y) => y.sauna, "시간"), row("MVP 리조트 1시간", x.resort, (y) => y.resort, "시간"),
+      row("블루베리", x.berry && x.berry.blue, (y) => y.berry && y.berry.blue, "개"), row("기계 베리", x.berry && x.berry.mech, (y) => y.berry && y.berry.mech, "개"), row("크림슨 베리", x.berry && x.berry.crimson, (y) => y.berry && y.berry.crimson, "개"),
+      ...Object.entries(x.punch || {}).map(([k, val]) => row(`펀치킹 ${k}점`, val, (y) => y.punch && y.punch[k], "주")),
+    ].join("");
+    h += `<h3>한 번에 오르는 양 <span class="when">레벨 ${esc(L)} 기준</span></h3>` + tbl(head, often) +
+      `<details class="fold"><summary>비약·쿠폰·사우나·베리 더 보기</summary><div>${tbl(head, rest)}</div></details>`;
+    // 값 직접 입력(수치 파일에 없는 것)
+    const gold = pf.custom.golden;
+    h += `<details class="fold"><summary>값 직접 입력</summary><div><p class="note">메이플로드에도 값이 없는 항목이에요. 넣은 값은 이 기기에만 저장돼요</p>
+      <div class="calc"><label>골든 베리 1개 (% · 지금 레벨)<input type="number" min="0" step="0.0001" inputmode="decimal" data-xpc="golden" value="${esc(gold || "")}" placeholder="값 직접 입력"></label></div>
+      ${gold > 0 ? (() => { const n = C.expRuns(D, start, L + 1, (y, lv) => { const r = C.reqRatio(D, L, lv); return r == null ? 0 : gold * r; }); return `<p>다음 레벨까지 골든 베리 <b>${n == null ? "–" : esc(n.toLocaleString("ko-KR"))}개</b></p>`; })() : ""}</div></details>`;
+    h += `<p class="note">콘텐츠 경험치 수치: 메이플로드 경험치 계산기 (운영자 허락을 받아 사용, ${esc(D.fetched || "")} 받음). 넥슨 공식 값이 생기면 그 값을 먼저 써요. 300레벨 이상과 260레벨 아래는 아직 계산하지 않아요</p>`;
+    return h;
+  }
+
+  function expChange(t) {
+    const c = selChar(); const D = state.expData; if (!c || !D || D.failed) return;
+    const p = expPrefs(c, D), ds = t.dataset || {};
+    if (t.id === "xp-target") p.target = Number(t.value);
+    else if (ds.xpq) { const [g, k] = ds.xpq.split(":"); const list = new Set(p.plan[g] || []); if (t.checked) list.add(k); else list.delete(k); p.plan[g] = [...list]; }
+    else if (ds.xpe) { p.plan.epic = Object.assign({}, p.plan.epic); if (t.value) p.plan.epic[ds.xpe] = t.value; else delete p.plan.epic[ds.xpe]; }
+    else if (ds.xpo) p.plan[ds.xpo] = t.checked;
+    else if (ds.xpn) { const n = Number(t.value); p.plan[ds.xpn] = n > 0 ? n : 0; }
+    else if (ds.xps) p.plan[ds.xps] = t.value;
+    else if (ds.xpb) { p.burn = Object.assign({}, p.burn); p.burn[ds.xpb] = ds.xpb === "on" ? t.checked : t.value; }
+    else if (ds.xpc) { const n = Number(t.value); p.custom = Object.assign({}, p.custom); if (n > 0) p.custom[ds.xpc] = n; else delete p.custom[ds.xpc]; }
+    saveExpPrefs(c, p); render();
+  }
+
   // ---------- 7. 공지·이벤트 ----------
   function renderNews() {
     const n = state.data.notices; const d = n && n.data;
-    let h = `<h3 style="margin-top:0">진행 중인 이벤트 ${when(n, H.notice)}</h3>`;
+    const sun = state.data.sunday;
+    let h = SUN.card(sun, Date.now(), { esc, when: when(sun, H.notice), stale: !sun || sun.ok === false || C.freshness(sun.fetchedAt, H.notice).state === "old" });
+    h += `<h3 style="margin-top:0">진행 중인 이벤트 ${when(n, H.notice)}</h3>`;
     const now = Date.now();
     const li = (x, right) => `<li>${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>` : esc(x.title)}<span>${right}</span></li>`;
     h += !d || !d.events ? `<p class="dim">자료 없음</p>` : `<ul class="news">${d.events.map((x) => {
@@ -720,6 +861,8 @@
       else if (ba.dataset.bact === "reset") { store.del(LS.board); }
       render(); return;
     }
+    const xf = e.target.closest("[data-xpfill]");
+    if (xf && state.data) { const c = selChar(); if (c && state.expData) { const p = expPrefs(c, state.expData); p.plan.huntPct = Number(xf.dataset.xpfill); p.plan.huntH = 1; saveExpPrefs(c, p); render(); } return; }
     const sb = e.target.closest("[data-sub]");
     if (sb && state.data) { state.sub = sb.dataset.sub; render(); return; }
     const lg = e.target.closest("[data-log]");
@@ -769,6 +912,7 @@
       saveSpecPrefs(p); render(); return;
     }
     if (e.target.id === "b-sel") { state.bSel = e.target.value; render(); return; }
+    if (e.target.id === "xp-target" || (e.target.dataset && (e.target.dataset.xpq || e.target.dataset.xpe || e.target.dataset.xpo || e.target.dataset.xpn || e.target.dataset.xps || e.target.dataset.xpb || e.target.dataset.xpc))) { expChange(e.target); return; }
     if (e.target.id === "sp-n") store.set("maplebook.sp.n", e.target.value);
     if (/^sp-/.test(e.target.id || "")) updateSplit();
   });
