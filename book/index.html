@@ -2,51 +2,46 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#131518">
   <title>메이플 참고서</title>
-  <link rel="stylesheet" href="style.css?v=20261223-2">
+  <link rel="stylesheet" href="style.css?v=20261223-3">
 </head>
 <body>
   <main id="book">
     <header class="top">
-      <div class="brand">
-        <span class="mush" aria-hidden="true"><i></i></span>
-        <div>
-          <h1>메이플 참고서</h1>
-          <p class="sub">내 캐릭터 · 숙제 · 보스 수익 · 옥션 시세</p>
-        </div>
-      </div>
+      <h1>메이플 참고서</h1>
       <nav class="top-links">
-        <a class="btn ghost" href="../">← 사냥 도구함</a>
-        <button class="btn ghost" id="btn-reload" type="button" hidden>새로 불러오기</button>
-        <button class="btn danger" id="btn-forget" type="button" hidden>이 기기에서 지우기</button>
+        <button class="link" id="btn-reload" type="button" hidden>새로 불러오기</button>
+        <a class="link" href="../">사냥 도구함</a>
       </nav>
     </header>
 
     <p id="status" class="status" role="status"></p>
 
-    <section id="intro" class="card" hidden>
+    <section id="intro" class="card intro" hidden>
       <h2>개인 링크로 열어 주세요</h2>
-      <p>이 화면은 동우님 전용이에요. 내 PC가 만든 개인 링크로 한 번 열면 이 기기에 열쇠가 저장되고, 다음부터는 그냥 열려요.</p>
-      <p class="dim">링크가 없으면 아무 자료도 불러오지 않아요. 자료는 잠겨 있어서 링크 없이 볼 수 없어요.</p>
+      <p>내 PC가 만든 개인 링크로 한 번 열면 이 기기에 열쇠가 저장되고, 다음부터는 그냥 열려요. 자료는 잠겨 있어서 링크 없이는 아무것도 보이지 않아요.</p>
     </section>
 
     <div id="app" hidden>
       <div class="bar">
-        <label class="pick">캐릭터 <select id="char-select"></select></label>
+        <select id="char-select" aria-label="캐릭터 고르기"></select>
         <span id="stamp" class="stamp"></span>
       </div>
       <nav class="tabs" role="tablist">
-        <button role="tab" data-tab="char" class="on">내 캐릭터</button>
-        <button role="tab" data-tab="todo">숙제·보스</button>
-        <button role="tab" data-tab="money">보스 수익</button>
-        <button role="tab" data-tab="auction">옥션 시세</button>
-        <button role="tab" data-tab="log">큐브·스타포스</button>
-        <button role="tab" data-tab="news">공지·이벤트</button>
+        <button role="tab" data-tab="home" class="on">요약</button>
+        <button role="tab" data-tab="char">캐릭터</button>
+        <button role="tab" data-tab="todo">숙제</button>
+        <button role="tab" data-tab="money">수익</button>
+        <button role="tab" data-tab="auction">옥션</button>
+        <button role="tab" data-tab="log">기록</button>
+        <button role="tab" data-tab="news">소식</button>
       </nav>
-      <section class="panel" id="tab-char"></section>
+      <section class="panel" id="tab-home"></section>
+      <section class="panel" id="tab-char" hidden></section>
       <section class="panel" id="tab-todo" hidden></section>
       <section class="panel" id="tab-money" hidden></section>
       <section class="panel" id="tab-auction" hidden></section>
@@ -55,11 +50,11 @@
     </div>
 
     <footer class="foot">
-      <p>Data based on NEXON Open API</p>
-      <p class="dim">넥슨 공식 조회 자료와 내 PC의 옥션 감시 결과를 모아 보여줘요. 게임 안 실제 값과 다를 수 있어요.</p>
+      <p>Data based on NEXON Open API · 넥슨 공식 조회 자료와 내 PC의 옥션 감시 결과예요. 게임 안 값과 다를 수 있어요</p>
+      <button class="link danger" id="btn-forget" type="button" hidden>이 기기에서 지우기</button>
     </footer>
   </main>
-  <script src="calc.js?v=20261223-2"></script>
-  <script src="app.js?v=20261223-2"></script>
+  <script src="calc.js?v=20261223-3"></script>
+  <script src="app.js?v=20261223-3"></script>
 </body>
 </html>

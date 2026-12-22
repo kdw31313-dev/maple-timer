@@ -79,6 +79,31 @@
     };
   }
 
+  // 한눈에 보기 칸: 남은 일일·주간·보스(주간+월간). 등록이 없으면 null(= '등록 안 됨', 완료로 보이지 않게)
+  function boardCounts(sched) {
+    const hw = homework(sched);
+    if (!hw) return { missing: true };
+    const bosses = hw.boss.weekly.concat(hw.boss.monthly);
+    const part = (items, leftOf) => (items.length ? { total: items.length, left: leftOf(items) } : null);
+    const daily = part(hw.daily.items, (a) => a.filter((t) => t.state !== "done").length);
+    const weekly = part(hw.weekly.items, (a) => a.filter((t) => t.state !== "done").length);
+    const boss = part(bosses, (a) => a.filter((b) => !b.done).length);
+    const capped = hw.boss.limit != null && hw.boss.clear != null && hw.boss.clear >= hw.boss.limit;
+    return { missing: false, daily, weekly, boss, capped, registered: !!(daily || weekly || boss) };
+  }
+  // 기본 순서: 숙제·보스를 등록한 캐릭터 먼저, 그다음 레벨 높은 순. 최대 n명.
+  function boardDefault(list, n) {
+    return (list || []).map((c, i) => ({ c, i, reg: boardCounts(c.sched).registered ? 1 : 0, lv: Number(c.level) || 0 }))
+      .sort((a, b) => b.reg - a.reg || b.lv - a.lv || a.i - b.i).slice(0, n || 6).map((x) => x.c.id);
+  }
+  // 저장된 선택을 지금 있는 캐릭터로 정리(없어진 캐릭터는 빼고, 최대 n명). 남는 게 없으면 기본값.
+  function boardPick(saved, list, n) {
+    const ids = new Set((list || []).map((c) => c.id));
+    const out = [];
+    for (const id of Array.isArray(saved) ? saved : []) if (ids.has(id) && !out.includes(id)) out.push(id);
+    return out.length ? out.slice(0, n || 6) : boardDefault(list, n);
+  }
+
   function priceIndex(pricesDoc) {
     const m = new Map();
     for (const p of (pricesDoc && pricesDoc.prices) || []) m.set(p.boss + "|" + p.diff, p);
@@ -138,6 +163,6 @@
     const u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u;
   }
 
-  const api = { DIFF, CYCLE, korStat, meso, power, freshness, agoText, kstText, taskState, homework, priceIndex, bossIncome, splitUpload, keyFromHash, b64urlToBytes, isReboot, isChallengers };
+  const api = { DIFF, CYCLE, korStat, meso, power, freshness, agoText, kstText, taskState, homework, boardCounts, boardDefault, boardPick, priceIndex, bossIncome, splitUpload, keyFromHash, b64urlToBytes, isReboot, isChallengers };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.BookCalc = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
