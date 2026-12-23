@@ -33,7 +33,8 @@ function telegramMessageUrl(message) {
 // 판정에 필요한 수치만 남긴다. 전체 영상·대화·원본 프레임은 넣지 않는다.
 async function attachPopupReview(form, target, evidence) {
   const id = evidence.reviewId || crypto.randomUUID().replaceAll('-', '').slice(0,24);
-  const rows = (evidence.triggerTrail || []).slice(-8).filter(f => f.verified && f.box).map(f => {
+  const frames = (evidence.triggerTrail || []).filter(f => f.verified && f.box);
+  const rows = frames.map(f => {
     const b = f.box, s = f.structure || {};
     const kind = Math.max(0,["other","floating-activation-text","floating-activation-layout","activation-banner","click-instruction-panel","circular-click-game","mushroom-color-layout","shape-panel-layout","blue-panel-layout","number-overlay-layout","floating-activation-tracking"].indexOf(f.structuralEvidence||f.templateEvidence));
     const bands=s.bandCounts||s.clusterCounts||[];
@@ -48,7 +49,12 @@ async function attachPopupReview(form, target, evidence) {
   const version = String(evidence.detectorVersion || '').replace(/[^.\d-]/g,'').slice(0,16);
   const prefix = caption + '\n사건 ' + id + '\n';
   const details = () => '감지 근거 ' + version + '\n' + JSON.stringify(rows);
-  while (prefix.length + details().length > 1024 && rows.length) rows.shift();
+  // 8행·1024자를 넘으면 확정에 쓰이지 않은 화면부터, 그다음 오래된 화면부터 뺀다.
+  while (rows.length && (rows.length > 8 || prefix.length + details().length > 1024)) {
+    const at = Math.max(0,frames.findIndex((f,i) => !f.confirming && i < frames.length - 1));
+    rows.splice(at,1);
+    frames.splice(at,1);
+  }
   const full = prefix + details();
   form.set('caption',full);
   form.set('caption_entities',JSON.stringify([{type:'expandable_blockquote',offset:prefix.length,length:full.length-prefix.length}]));

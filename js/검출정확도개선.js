@@ -41,6 +41,15 @@
       b.normalizedScore,c.dark,c.bright,c.red,c.cyan,c.blue,c.green,c.pink,c.yellow,c.neutral,b.confidence];
     return {kind:k,values:values.map(v=>Number.isFinite(v)?Math.round(v*1000)/1000:null)};
   }
+  // 확정은 2.5초 안의 확인 화면을 쓰므로, 최근 8장에서 밀려난 확정 근거를 앞에 다시 붙인다.
+  function triggerHistory(state) {
+    const recent = state.preAlertHistory;
+    const evidence = state.recentPopupEvidence.map((entry) => entry.trace).filter(Boolean);
+    const ids = new Set(evidence.map((trace) => trace.traceId));
+    const kept = new Set(recent.map((entry) => entry.traceId));
+    return [...evidence.filter((trace) => !kept.has(trace.traceId)), ...recent]
+      .map((entry) => ({ ...entry, confirming: ids.has(entry.traceId) }));
+  }
   function reviewReject(features,rules) {
     return !!features && rules.some(([kind,conditions])=>features.kind===kind && conditions.length>=2 &&
       conditions.every(([i,lo,hi])=>Number.isFinite(features.values[i])&&features.values[i]>=lo&&features.values[i]<=hi));
@@ -707,7 +716,9 @@
           score: roundMetric(candidate.score, 3)
         }))
       : null;
+    state.popupTraceId = (state.popupTraceId || 0) + 1;
     state.preAlertHistory.push({
+      traceId: state.popupTraceId,
       capturedAt: historyCapturedAt,
       frameId: Number.isFinite(frameMeta?.frameId) ? frameMeta.frameId : null,
       presentedFrames: Number.isFinite(frameMeta?.presentedFrames) ? frameMeta.presentedFrames : null,
@@ -782,7 +793,11 @@
           && previousBox.x === box.x && previousBox.y === box.y
           && previousBox.width === box.width && previousBox.height === box.height
           && floatingProfileDistance(previousFloating, match) === 0;
-        if (!unchanged) state.recentPopupEvidence.push({ seenAt: now, match: copyMatch(match) });
+        if (!unchanged) {
+          // 화면 픽셀은 빼고 수치만 남겨 메모리를 늘리지 않는다.
+          const trace = { ...state.preAlertHistory[state.preAlertHistory.length - 1], data: null };
+          state.recentPopupEvidence.push({ seenAt: now, match: copyMatch(match), trace });
+        }
       } else {
         state.recentPopupEvidence = [];
       }
@@ -822,7 +837,7 @@
         ? confirmedWithinWindow
         : state.consecutiveCount >= requiredConsecutive;
 
-      if (candidateConfirmed && (!reviewRules.length || !reviewReject(reviewFeatures(state.preAlertHistory),reviewRules)) && !state.isDetected && !state.cooldownActive
+      if (candidateConfirmed && (!reviewRules.length || !reviewReject(reviewFeatures(triggerHistory(state)),reviewRules)) && !state.isDetected && !state.cooldownActive
         && !state.popupEventActive) {
         const alertType = match.detectedType || match.type;
         state.lastAlertAt = now;
@@ -834,7 +849,7 @@
         state.popupEventStartedAt = now;
         state.popupEventLastEvidenceAt = now;
         const analysisBox = summarizeBox(popupEvidenceBox(match));
-        const historySnapshot = state.preAlertHistory.slice(-POPUP_PRE_ALERT_HISTORY_LIMIT);
+        const historySnapshot = triggerHistory(state);
         const triggerTrail = historySnapshot.map((entry) => ({
           capturedAt: new Date(entry.capturedAt).toISOString(),
           offsetFromAlertMs: entry.capturedAt - now,
@@ -843,6 +858,7 @@
           mediaTime: entry.mediaTime,
           documentHidden: entry.documentHidden,
           verified: entry.verified,
+          confirming: entry.confirming,
           detectedType: entry.detectedType,
           templateEvidence: entry.templateEvidence,
           structuralEvidence: entry.structuralEvidence,
@@ -872,7 +888,7 @@
             data: new Uint8ClampedArray(entry.data)
           }));
         this.triggerPopupStructureAlert(alertType, {evidence:{
-          detectorVersion:'2026-12-16.1',
+          detectorVersion:'2026-12-24.1',
           type:alertType,
           detectedType:match.detectedType || alertType,
           templateEvidence:match.templateEvidence || null,
