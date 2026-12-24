@@ -21,6 +21,9 @@ class ScreenCaptureManager {
     this.popupCanvas.width = 240;
     this.popupCanvas.height = 135;
     this.popupCtx = this.popupCanvas.getContext('2d', { willReadFrequently: true });
+    // 안내 문구 판독용. 240x135에서는 한글 획이 뭉개져 두 배 크기로 따로 줄인다.
+    this.popupTextCanvas = document.createElement('canvas');
+    this.popupTextCtx = this.popupTextCanvas.getContext('2d', { willReadFrequently: true });
     this.popupPreviewCanvas = document.createElement('canvas');
     // 240x135의 60% 크기. 50%에서는 실제 두 자리 숫자와 네 문장이 한두
     // 픽셀로 뭉쳐 사라졌지만, 이 크기에서는 구조를 보존하면서 픽셀 수는 36%다.
@@ -776,6 +779,16 @@ class ScreenCaptureManager {
                 this.videoEl, 0, 0, vWidth, vHeight, 0, 0, popupWidth, popupHeight
               );
               const popupImageData = this.popupCtx.getImageData(0, 0, popupWidth, popupHeight);
+              const textWidth = popupWidth * 2;
+              const textHeight = popupHeight * 2;
+              if (this.popupTextCanvas.width !== textWidth || this.popupTextCanvas.height !== textHeight) {
+                this.popupTextCanvas.width = textWidth;
+                this.popupTextCanvas.height = textHeight;
+              }
+              this.popupTextCtx.drawImage(
+                this.videoEl, 0, 0, vWidth, vHeight, 0, 0, textWidth, textHeight
+              );
+              popupImageData.textImage = this.popupTextCtx.getImageData(0, 0, textWidth, textHeight);
               popupImageData.frameMeta = this.buildPopupFrameMeta(popupImageData);
               safelyAnalyze('거짓말 탐지기', () => (
                 window.imageAnalyzer.processPopupStructureFrame(popupImageData)

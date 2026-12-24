@@ -10,6 +10,9 @@
   const Analyzer = analyzer.constructor;
   const proto = Analyzer.prototype;
   const POPUP_EVIDENCE_WINDOW_MS = 2500;
+  // 안내 문구를 읽은 화면은 두 장이면 확정한다. 안내는 떠다니므로 화면 높이의 이만큼까지 이동을 허용한다.
+  const POPUP_PHRASE_TRAVEL = 0.35;
+  const POPUP_PHRASE_OVERRIDE_MS = 8000;
   const POPUP_MAX_COOLDOWN_MS = 3000;
   const POPUP_REPEAT_ALERT_COUNT = 2;
   const POPUP_REPEAT_WINDOW_MS = POPUP_MAX_COOLDOWN_MS * (POPUP_REPEAT_ALERT_COUNT - 1) + 600;
@@ -44,7 +47,9 @@
   // 확정은 2.5초 안의 확인 화면을 쓰므로, 최근 8장에서 밀려난 확정 근거를 앞에 다시 붙인다.
   function triggerHistory(state) {
     const recent = state.preAlertHistory;
-    const evidence = state.recentPopupEvidence.map((entry) => entry.trace).filter(Boolean);
+    const evidence = [...state.recentPopupEvidence, ...(state.recentPhraseEvidence || [])]
+      .map((entry) => entry.trace).filter(Boolean)
+      .sort((left, right) => left.capturedAt - right.capturedAt);
     const ids = new Set(evidence.map((trace) => trace.traceId));
     const kept = new Set(recent.map((entry) => entry.traceId));
     return [...evidence.filter((trace) => !kept.has(trace.traceId)), ...recent]
@@ -309,6 +314,7 @@
       state.lastMatch = null;
       state.consecutiveCount = 0;
       state.recentPopupEvidence = [];
+      state.recentPhraseEvidence = [];
     }
     if (analyzerInstance.onPopupStatusChange && window.screenCaptureManager?.isStreaming) {
       analyzerInstance.onPopupStatusChange('🟢 거탐 감시 중 (7개 유형 위치·형태 교차 확인)', false);
@@ -613,6 +619,10 @@
     const state = this.popupState;
     const now = Date.now();
     if (!Array.isArray(state.recentPopupEvidence)) state.recentPopupEvidence = [];
+    if (!Array.isArray(state.recentPhraseEvidence)) state.recentPhraseEvidence = [];
+    state.recentPhraseEvidence = state.recentPhraseEvidence.filter(
+      (entry) => now - entry.seenAt <= POPUP_EVIDENCE_WINDOW_MS
+    );
     if (!Array.isArray(state.preAlertHistory)) state.preAlertHistory = [];
     if (!Number.isFinite(state.duplicateFramesSkipped)) state.duplicateFramesSkipped = 0;
     if (!Number.isFinite(state.lastAlertAt)) state.lastAlertAt = 0;
@@ -691,6 +701,8 @@
     state.colorIndependentScanIndex++;
     const previousSkipColorIndependent = imageData.skipColorIndependentActivation;
     if (!runColorIndependentScan) imageData.skipColorIndependentActivation = true;
+    imageData.skipPhraseScan = !state.recentPhraseEvidence.length
+      && state.colorIndependentScanIndex % 2 === 0;
     let rawMatch;
     let match;
     try {
@@ -758,6 +770,7 @@
       if (state.popupEventActive) state.popupEventLastEvidenceAt = now;
       const isFloatingActivation = ['floating-activation-text', 'floating-activation-layout']
         .includes(match.structuralEvidence);
+      const isPhrase = match.structuralEvidence === 'activation-banner';
       const isColorIndependentLayout = match.structuralEvidence === 'floating-activation-layout';
       const isSame = samePopup(state.lastMatch, match);
       const sameCooldownEvent = state.cooldownActive
@@ -798,7 +811,15 @@
           const trace = { ...state.preAlertHistory[state.preAlertHistory.length - 1], data: null };
           state.recentPopupEvidence.push({ seenAt: now, match: copyMatch(match), trace });
         }
-      } else {
+      } else if (isPhrase) {
+        // 전투 효과가 사이 화면을 가려도 앞서 읽은 문구를 잊지 않는다.
+        const box = popupEvidenceBox(match);
+        const previous = popupEvidenceBox(state.recentPhraseEvidence.at(-1)?.match);
+        if (previous && Math.hypot(previous.x - box.x, previous.y - box.y)
+          > imageData.height * POPUP_PHRASE_TRAVEL) state.recentPhraseEvidence = [];
+        const trace = { ...state.preAlertHistory[state.preAlertHistory.length - 1], data: null };
+        state.recentPhraseEvidence.push({ seenAt: now, match: copyMatch(match), trace });
+      } else if (!state.recentPhraseEvidence.length) {
         state.recentPopupEvidence = [];
       }
 
@@ -835,10 +856,16 @@
         && state.recentPopupEvidence.some(hasSeparatedText);
       const candidateConfirmed = isFloatingActivation
         ? confirmedWithinWindow
+        : isPhrase ? state.recentPhraseEvidence.length >= 2
         : state.consecutiveCount >= requiredConsecutive;
 
-      if (candidateConfirmed && (!reviewRules.length || !reviewReject(reviewFeatures(triggerHistory(state)),reviewRules)) && !state.isDetected && !state.cooldownActive
-        && !state.popupEventActive) {
+      // 배경 오탐이나 다른 유형으로 시작된 사건이 남아 있어도(최대 2분), 그 뒤에
+      // 안내 문구를 새로 읽으면 별개의 거탐으로 알린다.
+      const overridesEarlierEvent = isPhrase && state.popupEventActive && !state.popupEventPhrase
+        && now - state.popupEventStartedAt >= POPUP_PHRASE_OVERRIDE_MS;
+      if (candidateConfirmed && (!reviewRules.length || !reviewReject(reviewFeatures(triggerHistory(state)),reviewRules))
+        && (overridesEarlierEvent
+          || (!state.isDetected && !state.cooldownActive && !state.popupEventActive))) {
         const alertType = match.detectedType || match.type;
         state.lastAlertAt = now;
         state.cooldownTrackMatch = copyMatch(match);
@@ -846,6 +873,7 @@
         state.repeatAlertCount = 1;
         state.repeatAlertType = alertType;
         state.popupEventActive = true;
+        state.popupEventPhrase = isPhrase;
         state.popupEventStartedAt = now;
         state.popupEventLastEvidenceAt = now;
         const analysisBox = summarizeBox(popupEvidenceBox(match));
@@ -888,7 +916,7 @@
             data: new Uint8ClampedArray(entry.data)
           }));
         this.triggerPopupStructureAlert(alertType, {evidence:{
-          detectorVersion:'2026-12-24.1',
+          detectorVersion:'2026-12-25.1',
           type:alertType,
           detectedType:match.detectedType || alertType,
           templateEvidence:match.templateEvidence || null,
@@ -899,7 +927,7 @@
           titleEvidence:Boolean(match.titleEvidence),
           consecutiveCount:state.consecutiveCount,
           requiredConsecutive,
-          recentEvidenceCount:state.recentPopupEvidence.length,
+          recentEvidenceCount:(isPhrase ? state.recentPhraseEvidence : state.recentPopupEvidence).length,
           floatingMovement:isFloatingActivation
             ? roundMetric(floatingTrackMovement(state.recentPopupEvidence), 2)
             : null,
@@ -1181,7 +1209,9 @@
     this.popupState.lastAlertAt = 0;
     this.popupState.cooldownTrackMatch = null;
     this.popupState.recentPopupEvidence = [];
+    this.popupState.recentPhraseEvidence = [];
     this.popupState.popupEventActive = false;
+    this.popupState.popupEventPhrase = false;
     this.popupState.popupEventStartedAt = 0;
     this.popupState.popupEventLastEvidenceAt = 0;
     this.popupState.repeatAlertUntil = 0;
