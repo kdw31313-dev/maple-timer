@@ -87,3 +87,87 @@ test('오탐으로 시작된 사건이 남아 있어도 뒤에 뜬 진짜 안내
   assert.equal(alerts.length, 1);
   assert.ok(alerts[0].at <= 34 * 300 + 1500);
 });
+
+// ── 두 배 해상도 확인 ──────────────────────────────────────────────
+const ZOOM = require('./phrase-zoom-masks.json').map((item) => ({
+  ...item, rgba: zlib.inflateSync(Buffer.from(item.rgba, 'base64'))
+}));
+const zoomPhrases = ZOOM.filter(m => m.name.startsWith('안내'));
+const nameTags = ZOOM.filter(m => m.name.startsWith('이름표'));
+
+// 960x540 화면을 그려 운영 화면처럼 절반·4분의 1 화면과 192x224 조각을 함께 준다.
+function bigFrame(items, seed = 0) {
+  const width = 960, height = 540, data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const p = (y * width + x) * 4;
+    const wave = Math.sin((x + seed * 6) / 34) * 22 + Math.cos((y - seed * 2) / 46) * 18;
+    data[p] = 60 + wave; data[p + 1] = 82 + wave; data[p + 2] = 112 + wave; data[p + 3] = 255;
+  }
+  for (const {item, x, y, color, bubble} of items) for (let j = 0; j < item.height; j++) for (let i = 0; i < item.width; i++) {
+    const px = x - item.width / 2 + i, py = y - item.height / 2 + j;
+    if (px < 0 || py < 0 || px >= width || py >= height) continue;
+    const p = (py * width + px) * 4, q = (j * item.width + i) * 4, a = item.rgba[q + 3] / 252;
+    const ring = bubble ? Math.max(0, Math.min(.8, (104 - Math.hypot(px - x, py - y)) / 10)) : 0;
+    for (let c = 0; c < 3; c++) {
+      const back = data[p + c] * (1 - ring) + (bubble ? bubble[c] : 0) * ring;
+      data[p + c] = back * (1 - a) + (color ? color[c] : item.rgba[q + c]) * a;
+    }
+  }
+  const shrink = (image) => {
+    const w = image.width / 2, h = image.height / 2, out = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 4; c++) {
+      const at = (y * 2 * image.width + x * 2) * 4 + c, row = image.width * 4;
+      out[(y * w + x) * 4 + c] = (image.data[at] + image.data[at + 4] + image.data[at + row] + image.data[at + row + 4]) / 4;
+    }
+    return {width: w, height: h, data: out};
+  };
+  const textImage = shrink({width, height, data}), result = shrink(textImage);
+  result.textImage = textImage;
+  result.zooms = 0;
+  result.phraseZoom = (centerX, centerY) => {
+    result.zooms++;
+    const out = new Uint8ClampedArray(192 * 224 * 4), left = Math.round(centerX * width - 96), top = Math.round(centerY * height - 112);
+    for (let y = 0; y < 224; y++) for (let x = 0; x < 192; x++) {
+      if (x + left < 0 || y + top < 0 || x + left >= width || y + top >= height) continue;
+      const p = ((y + top) * width + x + left) * 4;
+      for (let c = 0; c < 4; c++) out[(y * 192 + x) * 4 + c] = data[p + c];
+    }
+    return {width: 192, height: 224, data: out};
+  };
+  return result;
+}
+
+for (const [name, color] of Object.entries(COLORS)) test(`두 배 해상도 확인을 거쳐도 ${name} 안내를 1.5초 안에 알린다`, () => {
+  for (const item of zoomPhrases) {
+    const frames = Array.from({length: 6}, (_, i) => bigFrame([{item, color, bubble: [90, 70, 130], x: 300 + i * 8, y: 280 - i * 4}], i));
+    const alerts = play(frames);
+    assert.equal(alerts.length, 1, item.name);
+    assert.ok(alerts[0].at <= 1500, `${item.name} ${alerts[0].at}ms`);
+  }
+});
+
+test('이름표·칭호가 1차에서 안내처럼 읽혀도 두 배 해상도에서 걸러 알리지 않는다', () => {
+  for (const [index, item] of nameTags.entries()) {
+    const frames = Array.from({length: 10}, (_, i) => bigFrame([{item, x: index ? 392 : 404, y: index ? 262 : 258}], i));
+    if (!index) {
+      const seen = frames.map(image => imageAnalyzer.scoreActivationPhrase(image.textImage).probability);
+      assert.ok(Math.min(...seen) >= .88, `1차 문턱을 계속 넘는 시험이어야 한다 ${Math.min(...seen)}`);
+      // 조각을 주지 않으면 예전처럼 알린다. 막는 것이 두 배 해상도 확인임을 보인다.
+      assert.equal(play(frames.map(({phraseZoom, zooms, ...image}) => ({...image, textImage: {...image.textImage}}))).length, 1);
+      frames.forEach((image) => { delete image.textImage.phrase; });
+    }
+    assert.equal(play(frames).length, 0, item.name);
+    if (!index) assert.ok(frames.some(image => image.zooms > 0));
+  }
+});
+
+test('이름표가 안내보다 먼저 읽혀도 다른 자리의 진짜 안내를 놓치지 않는다', () => {
+  for (const tag of nameTags.slice(0, 2)) {
+    const frames = Array.from({length: 8}, (_, i) => bigFrame([
+      {item: tag, x: 660, y: 258}, {item: zoomPhrases[0], color: COLORS.노랑, bubble: [90, 70, 130], x: 240 + i * 6, y: 270}
+    ], i));
+    const alerts = play(frames);
+    assert.equal(alerts.length, 1, tag.name);
+    assert.ok(alerts[0].evidence.analysisBox.x < 100, '상자는 진짜 안내 자리여야 한다');
+  }
+});

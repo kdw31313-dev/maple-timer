@@ -46,10 +46,35 @@ const 분석높이 = 135;
 const 빠른너비 = 144;
 const 빠른높이 = 81;
 const 초당프레임 = 20 / 3;
-// 운영 화면처럼 240x135와 문구 판독용 480x270을 한 장에 위아래로 붙여 받는다.
+// 운영 화면처럼 240x135, 문구 판독용 480x270, 후보 자리 확인용 960x540을 위아래로 붙여 받는다.
 const 문구너비 = 분석너비 * 2;
 const 문구높이 = 분석높이 * 2;
-const 프레임크기 = 문구너비 * (분석높이 + 문구높이) * 4;
+const 확인너비 = 문구너비 * 2;
+const 확인높이 = 문구높이 * 2;
+const 프레임크기 = 확인너비 * (분석높이 + 문구높이 + 확인높이) * 4;
+const 행추출 = (raw, 첫줄, 너비, 높이) => {
+  const data = new Uint8ClampedArray(너비 * 높이 * 4);
+  for (let y = 0; y < 높이; y++) {
+    const 시작 = (첫줄 + y) * 확인너비 * 4;
+    data.set(raw.subarray(시작, 시작 + 너비 * 4), y * 너비 * 4);
+  }
+  return { data, width: 너비, height: 높이 };
+};
+// 운영 화면의 phraseZoom과 같이 192x224 조각을 준다. 화면 밖은 검다.
+const 문구조각 = (전체) => (중심X, 중심Y) => {
+  const width = 192;
+  const height = 224;
+  const data = new Uint8ClampedArray(width * height * 4);
+  const 왼쪽 = Math.round(중심X * 전체.width - width / 2);
+  const 위 = Math.round(중심Y * 전체.height - height / 2);
+  const x0 = Math.max(0, -왼쪽);
+  const x1 = Math.min(width, 전체.width - 왼쪽);
+  for (let y = Math.max(0, -위); y < Math.min(height, 전체.height - 위); y++) {
+    const 시작 = ((위 + y) * 전체.width + 왼쪽 + x0) * 4;
+    data.set(전체.data.subarray(시작, 시작 + (x1 - x0) * 4), (y * width + x0) * 4);
+  }
+  return { data, width, height };
+};
 let 현재영상시각 = 0;
 
 const 축소 = (화면) => {
@@ -70,15 +95,9 @@ const 축소 = (화면) => {
 };
 
 const 프레임처리 = (상태, raw) => {
-  const data = new Uint8ClampedArray(분석너비 * 분석높이 * 4);
-  for (let y = 0; y < 분석높이; y++) {
-    const 시작 = y * 문구너비 * 4;
-    data.set(raw.subarray(시작, 시작 + 분석너비 * 4), y * 분석너비 * 4);
-  }
-  const 화면 = { data, width: 분석너비, height: 분석높이 };
-  화면.textImage = {
-    data: new Uint8ClampedArray(raw.subarray(문구너비 * 분석높이 * 4)), width: 문구너비, height: 문구높이
-  };
+  const 화면 = 행추출(raw, 0, 분석너비, 분석높이);
+  화면.textImage = 행추출(raw, 분석높이, 문구너비, 문구높이);
+  화면.phraseZoom = 문구조각(행추출(raw, 분석높이 + 문구높이, 확인너비, 확인높이));
   현재영상시각 = 상태.frame / 초당프레임;
 
   let 빠른후보 = null;
@@ -143,9 +162,10 @@ const 자료검사 = (입력) => new Promise((resolve, reject) => {
   const 입력인수 = 사진 ? ['-loop', '1', '-t', '0.45', '-i', 입력] : ['-i', 입력];
   const child = spawn(ffmpeg, [
     '-hide_banner', '-loglevel', 'error', ...입력인수,
-    '-filter_complex', `fps=${초당프레임},split[a][b];`
-      + `[a]scale=${분석너비}:${분석높이}:flags=area,format=rgba,pad=${문구너비}:${분석높이}[c];`
-      + `[b]scale=${문구너비}:${문구높이}:flags=area,format=rgba[d];[c][d]vstack`,
+    '-filter_complex', `fps=${초당프레임},split=3[a][b][e];`
+      + `[a]scale=${분석너비}:${분석높이}:flags=area,format=rgba,pad=${확인너비}:${분석높이}[c];`
+      + `[b]scale=${문구너비}:${문구높이}:flags=area,format=rgba,pad=${확인너비}:${문구높이}[d];`
+      + `[e]scale=${확인너비}:${확인높이}:flags=area,format=rgba[f];[c][d][f]vstack=3`,
     '-f', 'rawvideo', '-pix_fmt', 'rgba', 'pipe:1'
   ], { windowsHide: true });
   let 남은바이트 = Buffer.alloc(0);

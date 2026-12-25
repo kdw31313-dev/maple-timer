@@ -916,7 +916,7 @@
             data: new Uint8ClampedArray(entry.data)
           }));
         this.triggerPopupStructureAlert(alertType, {evidence:{
-          detectorVersion:'2026-12-25.1',
+          detectorVersion:'2026-12-26.1',
           type:alertType,
           detectedType:match.detectedType || alertType,
           templateEvidence:match.templateEvidence || null,

@@ -24,6 +24,10 @@ class ScreenCaptureManager {
     // 안내 문구 판독용. 240x135에서는 한글 획이 뭉개져 두 배 크기로 따로 줄인다.
     this.popupTextCanvas = document.createElement('canvas');
     this.popupTextCtx = this.popupTextCanvas.getContext('2d', { willReadFrequently: true });
+    this.popupZoomCanvas = document.createElement('canvas');
+    this.popupZoomCanvas.width = 192;
+    this.popupZoomCanvas.height = 224;
+    this.popupZoomCtx = this.popupZoomCanvas.getContext('2d', { willReadFrequently: true });
     this.popupPreviewCanvas = document.createElement('canvas');
     // 240x135의 60% 크기. 50%에서는 실제 두 자리 숫자와 네 문장이 한두
     // 픽셀로 뭉쳐 사라졌지만, 이 크기에서는 구조를 보존하면서 픽셀 수는 36%다.
@@ -789,6 +793,18 @@ class ScreenCaptureManager {
                 this.videoEl, 0, 0, vWidth, vHeight, 0, 0, textWidth, textHeight
               );
               popupImageData.textImage = this.popupTextCtx.getImageData(0, 0, textWidth, textHeight);
+              // 문구 후보가 나온 자리만 두 배 크기로 다시 잘라 준다. 화면 밖은 검게 남는다.
+              popupImageData.phraseZoom = (centerX, centerY) => {
+                const { width, height } = this.popupZoomCanvas;
+                const sourceWidth = width * vWidth / (textWidth * 2);
+                const sourceHeight = height * vHeight / (textHeight * 2);
+                this.popupZoomCtx.clearRect(0, 0, width, height);
+                this.popupZoomCtx.drawImage(
+                  this.videoEl, centerX * vWidth - sourceWidth / 2, centerY * vHeight - sourceHeight / 2,
+                  sourceWidth, sourceHeight, 0, 0, width, height
+                );
+                return this.popupZoomCtx.getImageData(0, 0, width, height);
+              };
               popupImageData.frameMeta = this.buildPopupFrameMeta(popupImageData);
               safelyAnalyze('거짓말 탐지기', () => (
                 window.imageAnalyzer.processPopupStructureFrame(popupImageData)
