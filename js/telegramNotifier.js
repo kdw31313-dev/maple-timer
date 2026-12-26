@@ -74,6 +74,20 @@ async function attachPopupReview(form, target, evidence) {
   form.set('reply_markup',JSON.stringify({inline_keyboard:[buttons]}));
 }
 
+// 거탐 사진에서 확대 자리·구분선·전체 화면 자리. 확대 자리는 예전 사진(1000×900)과 가로세로 비율이 같다.
+// 구분선 색과 자리는 비공개 분석기가 새 배치를 알아보는 표시이므로 함께 바꿔야 한다.
+const POPUP_PHOTO = {
+  crop: {x:170, y:14, width:740, height:666},
+  line: {y:687, height:8, color:'#3aa0ff'},
+  screen: {x:14, y:706, width:640, height:360},
+};
+
+// 창 하나만 공유할 때만 전체 화면을 넣는다. 모니터 전체를 공유하면 게임 밖의 화면까지 담기기 때문이다.
+function sharesOneWindow(video) {
+  try { return video.srcObject.getVideoTracks()[0].getSettings().displaySurface === 'window'; }
+  catch { return false; }
+}
+
 /** Send alerts through the configured relay or directly to Telegram. */
 class TelegramNotifier {
   constructor() {
@@ -335,8 +349,17 @@ class TelegramNotifier {
     const x = Math.max(0, box.x), y = Math.max(0, box.y);
     const w = Math.min(width, box.x+box.width)-x, h = Math.min(height, box.y+box.height)-y;
     if (!(w>0 && h>0 && Number.isFinite(w+h))) throw Error('invalid evidence region');
-    const scale = Math.min(1000/w,900/h);
-    const dw=w*scale, dh=h*scale, dx=(1080-dw)/2, dy=110+(900-dh)/2;
+    const overview = category === 'popup' && !imageData && sharesOneWindow(video);
+    if (overview) {
+      // 확대 사진과 전체 화면이 같은 순간이 되도록 한 장을 복사해 함께 쓴다.
+      source = document.createElement('canvas');
+      source.width = width;
+      source.height = height;
+      source.getContext('2d').drawImage(video, 0, 0, width, height);
+    }
+    const area = overview ? POPUP_PHOTO.crop : {x:40, y:110, width:1000, height:900};
+    const scale = Math.min(area.width/w,area.height/h);
+    const dw=w*scale, dh=h*scale, dx=area.x+(area.width-dw)/2, dy=area.y+(area.height-dh)/2;
     ctx.drawImage(source,x,y,w,h,dx,dy,dw,dh);
     ctx.strokeStyle='#ffd35b'; ctx.lineWidth=4; ctx.strokeRect(dx,dy,dw,dh);
     // 감지한 미니맵을 출력용 캔버스에 복사한 후 그린다. 가장자리에서는 여백까지 테두리를 넓힌다.
@@ -353,11 +376,49 @@ class TelegramNotifier {
         ctx.strokeStyle='#ff2020'; ctx.lineWidth=9; ctx.strokeRect(...rect);
       }
     }
-    ctx.fillStyle='#fff'; ctx.font='32px sans-serif';
-    ctx.fillText(TELEGRAM_ALERT_TEMPLATES[category]?.title || '감지 영역',40,54);
-    ctx.font='24px sans-serif';
-    ctx.fillText(time.toLocaleString('ko-KR',{timeZone:'Asia/Seoul',hour12:false})+' KST',40,1050);
+    if (overview) this.drawPopupScreen(ctx, source, {x,y,width:w,height:h}, time);
+    else {
+      ctx.fillStyle='#fff'; ctx.font='32px sans-serif';
+      ctx.fillText(TELEGRAM_ALERT_TEMPLATES[category]?.title || '감지 영역',40,54);
+      ctx.font='24px sans-serif';
+      ctx.fillText(time.toLocaleString('ko-KR',{timeZone:'Asia/Seoul',hour12:false})+' KST',40,1050);
+    }
     return new Promise((resolve,reject)=>canvas.toBlob(blob=>blob?resolve(blob):reject(Error('encoding failed')),'image/jpeg',0.89));
+  }
+
+  // 사진 아래쪽: 감지한 순간의 게임 창 전체와 감지한 자리, 오른쪽에 제목과 시각.
+  drawPopupScreen(ctx, source, hit, time) {
+    const {line, screen} = POPUP_PHOTO;
+    ctx.fillStyle = line.color;
+    ctx.fillRect(0, line.y, 1080, line.height);
+    const scale = Math.min(screen.width/source.width, screen.height/source.height);
+    const width = source.width*scale, height = source.height*scale;
+    const left = screen.x+(screen.width-width)/2, top = screen.y+(screen.height-height)/2;
+    // 한 번에 크게 줄이면 작은 글자가 끊긴다. 절반 크기를 거쳐 부드럽게 줄인다.
+    let small = source;
+    if (scale < 0.5) {
+      small = document.createElement('canvas');
+      small.width = Math.round(source.width/2);
+      small.height = Math.round(source.height/2);
+      small.getContext('2d').drawImage(source, 0, 0, small.width, small.height);
+    }
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(small, 0, 0, small.width, small.height, left, top, width, height);
+    // 감지한 자리의 바깥을 감싼다. 화면 끝에 붙은 자리도 테두리가 사진 밖으로 나가지 않는다.
+    const pad = 5;
+    const rect = [left+hit.x*scale-pad, top+hit.y*scale-pad, hit.width*scale+2*pad, hit.height*scale+2*pad];
+    ctx.strokeStyle='#230505'; ctx.lineWidth=8; ctx.strokeRect(...rect);
+    ctx.strokeStyle='#ffd35b'; ctx.lineWidth=4; ctx.strokeRect(...rect);
+    const at = options => new Intl.DateTimeFormat('ko-KR', {timeZone:'Asia/Seoul', hour12:false, ...options}).format(time);
+    const x = screen.x+screen.width+26;
+    ctx.fillStyle='#fff'; ctx.font='32px sans-serif';
+    ctx.fillText(TELEGRAM_ALERT_TEMPLATES.popup.title, x, 752);
+    ctx.font='24px sans-serif';
+    ctx.fillText(at({dateStyle:'medium'}), x, 806);
+    ctx.fillText(at({timeStyle:'medium'})+' KST', x, 842);
+    ctx.fillStyle='#ffd35b';
+    ctx.fillText('위: 감지한 자리 확대', x, 1012);
+    ctx.fillText('왼쪽: 전체 화면 속 그 자리', x, 1048);
   }
 
   async sendVideo(videoBlob, caption) {
