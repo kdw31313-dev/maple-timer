@@ -27,6 +27,12 @@ function authorized(header, secret) {
   return difference === 0;
 }
 
+// 비밀값 TELEGRAM_TOPIC_ID가 올바른 숫자일 때만 개인 대화의 그 칸으로 보낸다. 없거나 틀리면 칸 없이 보낸다.
+function topicId(env) {
+  const id = String(env.TELEGRAM_TOPIC_ID ?? '').trim();
+  return /^[1-9]\d{0,14}$/.test(id) ? id : null;
+}
+
 async function telegram(method, text, env, photoForm) {
   const body = new URLSearchParams();
   if (method !== 'getMe') body.set('chat_id', env.TELEGRAM_CHAT_ID);
@@ -39,15 +45,26 @@ async function telegram(method, text, env, photoForm) {
     const url = new URL('https://api.telegram.org/bot' + env.TELEGRAM_BOT_TOKEN + '/' + method);
     const sending = method === 'sendMessage' || method === 'sendPhoto';
     if (!sending) url.search = body.toString();
-    const response = await fetch(url.href, {
-      method: sending ? 'POST' : 'GET',
-      ...(photoForm ? {body:photoForm} : sending ? {
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(Object.fromEntries(body)),
-      } : {}),
-      redirect: 'manual',
-      signal: AbortSignal.timeout(12000),
-    });
+    const post = topic => {
+      const target = photoForm ?? body;
+      if (topic) target.set('message_thread_id', topic);
+      return fetch(url.href, {
+        method: sending ? 'POST' : 'GET',
+        ...(photoForm ? {body:photoForm} : sending ? {
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(Object.fromEntries(body)),
+        } : {}),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(12000),
+      });
+    };
+    const topic = sending ? topicId(env) : null;
+    let response = await post(topic);
+    // 칸이 있는 전송이 분명히 거절되면(4xx) 칸 없이 한 번 더 보낸다. 응답이 불확실하면 겹칠 수 있어 다시 보내지 않는다.
+    if (topic && response.status >= 400 && response.status < 500) {
+      (photoForm ?? body).delete('message_thread_id');
+      response = await post(null);
+    }
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('Location');
       const target = location ? new URL(location, url) : null;

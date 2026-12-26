@@ -137,3 +137,53 @@ test('photo relay uses the verified private destination and ignores client routi
   assert.equal(sent.ok,true);
   assert.deepEqual(targets,['getChat','sendPhoto']);
 });
+
+test('topic secret routes alerts, and a missing, invalid or rejected topic never loses one', async t => {
+  let sent = [], reject = null;
+  t.mock.method(globalThis, 'fetch', async (address, options) => {
+    if (address.includes('/getChat')) {
+      assert.equal(new URL(address).searchParams.has('message_thread_id'), false);
+      return Response.json({ok:true,result:{type:'private',id:2468}});
+    }
+    const form = options.body instanceof FormData;
+    const body = form ? Object.fromEntries(options.body) : JSON.parse(options.body);
+    sent.push(body.message_thread_id ?? null);
+    assert.equal(body.chat_id, env.TELEGRAM_CHAT_ID);
+    if (form) {
+      assert.equal(await body.photo.text(), 'fixture');
+      assert.equal(body.caption, '감지 영역');
+    } else assert.equal(body.text, '룬 감지');
+    if (reject === 'timeout') throw new DOMException('timeout','TimeoutError');
+    if (body.message_thread_id && reject) return Response.json({ok:false,error_code:reject,description:'message thread not found'},{status:reject});
+    return Response.json({ok:true,result:{message_id:9,chat:{id:2468}}});
+  });
+  const photo = () => {
+    const fields = new FormData();
+    fields.set('method','sendPhoto');
+    fields.set('caption','감지 영역');
+    fields.set('message_thread_id','999');
+    fields.set('photo',new Blob(['fixture'],{type:'image/jpeg'}),'shot.jpg');
+    return new Request(relayUrl,{method:'POST',body:fields,headers:{Origin:site,Authorization:'Bearer '+relayKey,'Content-Length':'1024'}});
+  };
+  const text = () => browserRequest({method:'sendMessage',text:'룬 감지',message_thread_id:'999'});
+  const run = async (request, topic) => {
+    sent = [];
+    return (await relay.fetch(request,{...env,TELEGRAM_TOPIC_ID:topic})).status;
+  };
+  for (const make of [photo,text]) {
+    reject = null;
+    assert.equal(await run(make(),' 31\n'),200);
+    assert.deepEqual(sent,['31']);
+    for (const bad of [undefined,'','0','-3','abc','3.1']) {
+      assert.equal(await run(make(),bad),200);
+      assert.deepEqual(sent,[null]);
+    }
+    for (reject of [400,403,429]) {
+      assert.equal(await run(make(),'31'),200);
+      assert.deepEqual(sent,['31',null]);
+    }
+    reject = 'timeout';
+    assert.equal(await run(make(),'31'),504);
+    assert.deepEqual(sent,['31']);
+  }
+});
