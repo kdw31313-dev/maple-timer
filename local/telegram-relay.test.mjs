@@ -187,3 +187,119 @@ test('topic secret routes alerts, and a missing, invalid or rejected topic never
     assert.deepEqual(sent,['31']);
   }
 });
+
+const report = {REPORT_BOT_TOKEN:'999:report_fixture',REPORT_CHAT_ID:'1357',REPORT_TOPIC_ID:'31'};
+const popupCaption = '🚨 거짓말 탐지기\n────────────\n감지\n사건 '+'a'.repeat(24)+'\n감지 근거 1\n[]';
+function alertPhoto(caption = popupCaption) {
+  const fields = new FormData();
+  fields.set('method','sendPhoto');
+  fields.set('caption',caption);
+  fields.set('reviewId','a'.repeat(24));
+  fields.set('photo',new Blob(['fixture'],{type:'image/jpeg'}),'shot.jpg');
+  return new Request(relayUrl,{method:'POST',body:fields,headers:{Origin:site,Authorization:'Bearer '+relayKey,'Content-Length':'1024'}});
+}
+function mockTelegram(t, {copy, original} = {}) {
+  const sent = [];
+  t.mock.method(globalThis,'fetch',async (address,{body}) => {
+    if (address.includes('/getChat')) return Response.json({ok:true,result:{type:'private',id:2468}});
+    const isCopy = address.includes(report.REPORT_BOT_TOKEN);
+    const row = {isCopy, ...Object.fromEntries(body)};
+    sent.push(row);
+    const custom = await (isCopy ? copy : original)?.(row);
+    return custom ?? Response.json({ok:true,result:{message_id:9,message_thread_id:row.message_thread_id}});
+  });
+  return sent;
+}
+
+test('report copy follows the unchanged original without buttons', async t => {
+  const sent = mockTelegram(t), waits = [];
+  const response = await relay.fetch(alertPhoto(),{...env,...report},{waitUntil:p=>waits.push(p)});
+  assert.equal(response.status,200);
+  await Promise.all(waits);
+  assert.deepEqual(sent.map(x=>x.isCopy),[false,true]);
+  assert.equal(sent[0].chat_id,'2468');
+  assert.equal(sent[0].caption,popupCaption);
+  assert.equal(sent[0].message_thread_id,undefined);
+  assert.equal(JSON.parse(sent[0].reply_markup).inline_keyboard[0].length,3);
+  assert.equal(sent[1].chat_id,'1357');
+  assert.equal(sent[1].message_thread_id,'31');
+  assert.equal(sent[1].reply_markup,undefined);
+  assert.equal(sent[1].caption,'🚨 거짓말 탐지기\n────────────\n감지\n\n📝 분류는 주식군 대화에서');
+  assert.equal(await sent[1].photo.text(),'fixture');
+});
+
+test('a hanging or failing copy never delays or changes the original, and a rejected topic retries without it', async t => {
+  let mode = 'hang';
+  const sent = mockTelegram(t,{copy:row => mode==='hang' ? new Promise(()=>{}) : mode==='throw' ? Promise.reject(Error('x')) :
+    mode==='topic' && row.message_thread_id ? Response.json({ok:false,error_code:400},{status:400}) :
+    mode==='deny' ? Response.json({ok:false,error_code:403},{status:403}) : undefined});
+  for (mode of ['hang','throw','deny','topic']) {
+    sent.length = 0;
+    const waits = [];
+    const response = await relay.fetch(alertPhoto(),{...env,...report},{waitUntil:p=>waits.push(p)});
+    assert.equal(response.status,200);
+    assert.equal(waits.length,1);
+    if (mode !== 'hang') await Promise.all(waits);
+    if (mode === 'topic') assert.deepEqual(sent.map(x=>x.message_thread_id),[undefined,'31',undefined]);
+  }
+});
+
+test('no copy without secrets or for other alerts, and an original failure is still reported', async t => {
+  let fail = false;
+  const sent = mockTelegram(t,{original:()=>fail ? Response.json({ok:false,error_code:403},{status:403}) : undefined});
+  const run = async (caption, extra) => {
+    sent.length = 0;
+    const waits = [];
+    const response = await relay.fetch(alertPhoto(caption),{...env,...extra},{waitUntil:p=>waits.push(p)});
+    await Promise.all(waits);
+    return [response.status, ...sent.map(x=>x.isCopy)];
+  };
+  assert.deepEqual(await run(popupCaption,{}),[200,false]);
+  assert.deepEqual(await run(popupCaption,{...report,REPORT_CHAT_ID:''}),[200,false]);
+  assert.deepEqual(await run('📉 경험치 정체\n본문',report),[200,false]);
+  assert.deepEqual(await run('💎 룬 발견\n본문',report),[200,false,true]);
+  fail = true;
+  assert.deepEqual(await run(popupCaption,report),[403,false,true]);
+});
+
+test('direct private link asks for a signed copy that forged requests cannot make', async t => {
+  const direct = [], copies = [];
+  let copyDown = false;
+  const window = {};
+  runInNewContext(readFileSync(new URL('../js/telegramNotifier.js', import.meta.url),'utf8'),{
+    window, URL, URLSearchParams, AbortSignal, FormData, TextEncoder, crypto,
+    localStorage:{getItem:()=>JSON.stringify({enabled:true,botToken:env.TELEGRAM_BOT_TOKEN,chatId:'2468'})},
+    fetch:async (address,options) => {
+      if (address.endsWith('/copy')) {
+        assert.equal(direct.at(-1),'sendPhoto');
+        assert.equal(options.mode,'no-cors');
+        copies.push(options.body);
+        if (copyDown) throw TypeError('offline');
+        return new Response();
+      }
+      direct.push(address.split('/').at(-1).split('?')[0]);
+      return Response.json({ok:true,result:{type:'private',id:2468,chat:{id:2468},message_id:3}});
+    },
+  });
+  const notifier = window.telegramNotifier;
+  notifier.capturePhoto = async () => new Blob(['fixture'],{type:'image/jpeg'});
+  assert.equal((await notifier.sendDetectionPhoto('모의 룬','rune')).ok,true);
+  assert.equal((await notifier.sendDetectionPhoto('모의 경험치','exp')).ok,true);
+  await new Promise(r=>setTimeout(r,30));
+  assert.equal(copies.length,1);
+  copyDown = true;
+  assert.equal((await notifier.sendDetectionPhoto('모의 거탐','popup')).ok,true);
+
+  const sent = mockTelegram(t);
+  const post = body => relay.fetch(new Request('https://maple-test.workers.dev/copy',{method:'POST',body,headers:{'Content-Length':'1024'}}),{...env,...report});
+  const accepted = await post(copies[0]);
+  assert.deepEqual([accepted.status,await accepted.json()],[200,{ok:true,topic:true}]);
+  assert.deepEqual(sent.map(x=>x.isCopy),[true]);
+  for (const [name,value] of [['caption','🚨 거짓말 탐지기 위조'],['at',String(Date.now()-700000)],['sign','0'.repeat(64)]]) {
+    const forged = new FormData();
+    for (const [k,v] of copies[0]) forged.set(k,v);
+    forged.set(name,value);
+    assert.equal((await post(forged)).status,401);
+  }
+  assert.equal(sent.length,1);
+});

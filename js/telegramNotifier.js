@@ -74,6 +74,23 @@ async function attachPopupReview(form, target, evidence) {
   form.set('reply_markup',JSON.stringify({inline_keyboard:[buttons]}));
 }
 
+// 보고 봇 대화로 갈 사본을 중계 서버에 요청한다. 원래 알림과 무관하며 실패해도 조용히 넘어간다.
+async function requestReportCopy(target, caption, photo) {
+  try {
+    const at = String(Date.now()), encoder = new TextEncoder();
+    const text = caption.replace(/\r\n?/g, '\n');
+    const key = await crypto.subtle.importKey('raw', encoder.encode(target.botToken), {name:'HMAC',hash:'SHA-256'}, false, ['sign']);
+    const sign = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode('copy:' + at + ':' + text)));
+    const form = new FormData();
+    form.set('caption', text);
+    form.set('photo', photo, 'maple-detection.jpg');
+    form.set('at', at);
+    form.set('sign', Array.from(sign, x => x.toString(16).padStart(2,'0')).join(''));
+    await fetch('https://maple-timer-telegram.kdw31313.workers.dev/copy', {method:'POST', body:form, mode:'no-cors',
+      credentials:'omit', cache:'no-store', referrerPolicy:'no-referrer', signal:AbortSignal.timeout(30000)});
+  } catch { /* 원래 알림은 이미 처리했다. */ }
+}
+
 // 거탐 사진에서 확대 자리·구분선·전체 화면 자리. 확대 자리는 예전 사진(1000×900)과 가로세로 비율이 같다.
 // 구분선 색과 자리는 비공개 분석기가 새 배치를 알아보는 표시이므로 함께 바꿔야 한다.
 const POPUP_PHOTO = {
@@ -311,6 +328,8 @@ class TelegramNotifier {
           return {ok:false, skipped:true, message:'연결 설정이 바뀌어 사진 전송을 중지했습니다.'};
         }
         const result = await this.request('sendPhoto', target, form);
+        // 중계 연결은 서버가 사본을 보낸다. 직접 연결만 여기서 요청하고 기다리지 않는다.
+        if (!target.relayUrl && (category === 'popup' || category === 'rune')) void requestReportCopy(target, caption, photo);
         if (result.ok && target.relayUrl && result.watch) {
           try { evidence.watch?.(target.relayUrl,result.watch); } catch { /* 사진은 이미 전송했다. */ }
         }

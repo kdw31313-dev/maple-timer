@@ -129,8 +129,54 @@ async function telegram(method, text, env, photoForm) {
   }
 }
 
+// 거짓말 탐지기·룬 사진을 보고 봇 대화에도 한 장 더 보낸다. 원래 전송과 무관하며 실패해도 원래 결과를 바꾸지 않는다.
+// 비밀값 REPORT_BOT_TOKEN·REPORT_CHAT_ID가 없으면 보내지 않는다. REPORT_TOPIC_ID가 없거나 거절되면 칸 없이 보낸다.
+const COPY_ALERT = /^(?:🚨 거짓말 탐지기|💎 룬 발견)/;
+async function sendCopy(env, caption, photo) {
+  try {
+    if (!COPY_ALERT.test(caption) || !/^\d+:[\w-]+$/.test(env.REPORT_BOT_TOKEN ?? '') ||
+        !/^[1-9]\d*$/.test(env.REPORT_CHAT_ID ?? '')) return null;
+    const form = new FormData();
+    form.set('chat_id', env.REPORT_CHAT_ID);
+    form.set('caption', caption.split('\n사건 ')[0].slice(0, 900).trimEnd() + '\n\n📝 분류는 주식군 대화에서');
+    form.set('photo', photo, 'maple-detection.jpg');
+    const response = await telegram('sendPhoto', null, {
+      TELEGRAM_BOT_TOKEN: env.REPORT_BOT_TOKEN,
+      TELEGRAM_CHAT_ID: env.REPORT_CHAT_ID,
+      TELEGRAM_TOPIC_ID: env.REPORT_TOPIC_ID,
+    }, form);
+    const data = await response.json();
+    // 번호나 내용은 남기지 않는다.
+    console.log('report_copy', response.status, data.result?.message_thread_id ? 'topic' : 'no_topic');
+    return {ok:response.ok, topic:Boolean(data.result?.message_thread_id)};
+  } catch {
+    console.log('report_copy', 'error');
+    return {ok:false};
+  }
+}
+
+// 개인 링크 브라우저는 텔레그램으로 직접 보내므로 사본만 여기로 요청한다. 봇 토큰을 아는 쪽만 만들 수 있는 서명으로 확인한다.
+async function copyRequest(request, env) {
+  const bytes = Number(request.headers.get('Content-Length'));
+  if (!Number.isSafeInteger(bytes) || bytes < 1 || bytes > 2_000_000) return new Response(null, {status:413});
+  let fields;
+  try { fields = await request.formData(); }
+  catch { return new Response(null, {status:400}); }
+  const [caption, photo, at, sign] = ['caption','photo','at','sign'].map(name => fields.get(name));
+  if (typeof caption !== 'string' || !/^\d{13}$/.test(at) || !/^[a-f0-9]{64}$/.test(sign) ||
+      Math.abs(Date.now() - Number(at)) > 600000 || !env.TELEGRAM_BOT_TOKEN) return new Response(null, {status:401});
+  const text = caption.replace(/\r\n?/g,'\n');
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', encoder.encode(env.TELEGRAM_BOT_TOKEN), {name:'HMAC',hash:'SHA-256'}, false, ['verify']);
+  const given = Uint8Array.from(sign.match(/../g), x => parseInt(x,16));
+  if (!await crypto.subtle.verify('HMAC', key, given, encoder.encode('copy:' + at + ':' + text))) return new Response(null, {status:401});
+  if (!photo?.size || photo.type !== 'image/jpeg' || !COPY_ALERT.test(text) || text.length > 1024) return new Response(null, {status:400});
+  const result = await sendCopy(env, text, photo);
+  return Response.json(result ?? {ok:false, skipped:true}, {headers:{'Cache-Control':'no-store'}});
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const auth=request.headers.get('Authorization');
     if(url.pathname==='/connect' && !url.search && request.method==='GET')return mini();
@@ -164,6 +210,7 @@ export default {
       const result=await stub.fetch('https://internal/issue',{method:'POST'});
       return json(await result.json(),result.status);
     }
+    if (url.pathname==='/copy' && !url.search && request.method==='POST') return copyRequest(request, env);
     if (!['/telegram','/pair'].includes(url.pathname) || url.search || request.headers.get('Origin') !== PAGE_ORIGIN) {
       return new Response(null, {status:404});
     }
@@ -210,6 +257,13 @@ export default {
           typeof caption !== 'string' || !caption.trim() || caption.length > 1024) {
         return json({ok:false, relay_error:'bad_request'}, 400);
       }
+      const original = await sendOriginal();
+      // 원래 전송의 응답을 먼저 돌려주고 사본은 뒤에서 보낸다.
+      const copy = sendCopy(env, caption, photo);
+      ctx?.waitUntil?.(copy);
+      return original;
+
+      async function sendOriginal() {
       const check = await telegram('getChat', null, env);
       if (!check.ok) return check;
       if ((await check.json()).result?.type !== 'private') return json({ok:false, relay_error:'private_chat_required'}, 403);
@@ -226,6 +280,7 @@ export default {
         return json({ok:true,watch:await watchTicket(env,id)});
       }
       return result;
+      }
     }
 
     let data;
