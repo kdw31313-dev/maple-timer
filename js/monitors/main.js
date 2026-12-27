@@ -346,8 +346,10 @@ window.audioNotifier.notify = (message, category, options) => {
     const popup = config.items.popup;
     if (!popup.enabled) return;
     if (!options?.repeat) {
+      // 안내창 숫자는 감지한 순간의 화면에서 먼저 읽는다. 못 읽어도 알림은 그대로 보낸다.
+      const countdown = window.popupCountdown?.begin(captureManager.videoEl, options?.evidence);
       const evidence = popupRecording.record(captureManager.mediaStream, captureManager.videoEl, options?.evidence);
-      options = {...options, evidence:evidence || options?.evidence};
+      options = {...options, evidence:{...(evidence || options?.evidence), countdown}};
     }
     notify('popup', message, popup, options);
     setTimeout(() => { if (popup.enabled && captureManager.isStreaming) play(popup, 'popup'); }, 400);
@@ -359,6 +361,7 @@ window.audioNotifier.notify = (message, category, options) => {
 const originalStop = captureManager.stopCapture.bind(captureManager);
 captureManager.stopCapture = () => {
   popupRecording.stop();
+  window.popupCountdown?.stop();
   generation++;
   pool.close();
   gate.reset();

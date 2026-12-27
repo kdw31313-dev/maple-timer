@@ -6,7 +6,7 @@ const TELEGRAM_ALERT_TEMPLATES = {
   test: { title: '🔔 알림 전송 테스트', icon: '📬', action: '이 메시지가 도착했다면 텔레그램 연결이 정상입니다.' },
 };
 
-function formatTelegramAlert(text, category, now = new Date()) {
+function formatTelegramAlert(text, category, now = new Date(), timing = '') {
   const template = Object.hasOwn(TELEGRAM_ALERT_TEMPLATES, category)
     ? TELEGRAM_ALERT_TEMPLATES[category] : { title: '🔔 감지 알림', icon: '📌' };
   const time = new Intl.DateTimeFormat('ko-KR', {
@@ -14,6 +14,8 @@ function formatTelegramAlert(text, category, now = new Date()) {
   }).format(now);
   const detail = String(text).replace(/^(?:📍|🚨)\s*\[메이플\]\s*/, '').trim();
   const lines = [template.title, '────────────'];
+  // 잠금 화면에서도 보이도록 남은 시간을 설명보다 먼저 적는다.
+  if (timing) lines.push(timing);
   if (detail) lines.push(template.icon + ' ' + detail);
   if (template.action) lines.push('👉 ' + template.action);
   lines.push('', '🍁 메이플 사냥 도우미', '🕒 발생 시각 ' + time + ' (한국 시간)');
@@ -45,7 +47,7 @@ async function attachPopupReview(form, target, evidence) {
     while(row.length>17 && row.at(-1)===null)row.pop();
     return row;
   });
-  const caption = form.get('caption').slice(0,230);
+  const caption = form.get('caption').slice(0,260);
   const version = String(evidence.detectorVersion || '').replace(/[^.\d-]/g,'').slice(0,16);
   const prefix = caption + '\n사건 ' + id + '\n';
   const details = () => '감지 근거 ' + version + '\n' + JSON.stringify(rows);
@@ -303,7 +305,6 @@ class TelegramNotifier {
 
   async sendDetectionPhoto(text, category, evidence = {}) {
     const time = new Date(evidence.sampledAt ?? Date.now());
-    const caption = formatTelegramAlert(text, category, time).slice(0, 1024);
     return this.deliver(text, false, async target => {
       if (!target.relayUrl && (!/^[1-9]\d*$/.test(target.chatId) || target.threadId)) {
         return {ok:false, message:'감지 사진은 개인 대화로만 보냅니다. 텔레그램 연결에서 다시 등록하세요.'};
@@ -316,6 +317,9 @@ class TelegramNotifier {
         if (chat.data?.type !== 'private' || (!target.relayUrl && String(chat.data.id) !== target.chatId)) {
           return {ok:false, message:'개인 대화 확인 실패 · 사진을 전송하지 않았습니다.'};
         }
+        // 처음에 못 읽은 숫자를 위의 대화 확인 동안 읽었을 수 있어 보내기 직전에 설명을 만든다.
+        const timing = category === 'popup' ? globalThis.popupCountdown?.caption(evidence.countdown) : '';
+        const caption = formatTelegramAlert(text, category, time, timing).slice(0, 1024);
         const form = new FormData();
         form.set('caption', caption);
         form.set('photo', photo, 'maple-detection.jpg');

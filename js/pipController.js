@@ -58,6 +58,7 @@ class PipController {
             border: 1px solid rgba(255,255,255,0.1);
           }
           .status-title { font-size: 12px; color: #a4b0be; font-weight: bold; }
+          .status-title.countdown { font-size: 18px; color: #ffd35b; }
           .alert-pill {
             display: inline-block;
             font-size: 11px;
@@ -81,7 +82,7 @@ class PipController {
         container.className = 'pip-container';
         container.innerHTML = `
           <div class="status-box">
-            <div class="status-title">🪶 룬·거탐 저부하 집중 감지</div>
+            <div class="status-title" id="pip-title">🪶 룬·거탐 저부하 집중 감지</div>
           </div>
           <div style="display:flex; justify-content:space-between; gap:6px;">
             <span class="alert-pill" id="pip-rune-pill">룬: 대기</span>
@@ -149,6 +150,12 @@ class PipController {
     return { text, alert: PipController.isAlertStatus(text, element) };
   }
 
+  // 거탐을 감지한 뒤 1분 동안만 남은 시간(못 읽었으면 지난 시간)을 제목 자리에 보여 준다.
+  readCountdown() {
+    const text = globalThis.popupCountdown?.text() || '';
+    return text && '⏱ ' + text;
+  }
+
   // 메인 탭이 가려지거나 최소화되면 그 문서의 requestAnimationFrame은 멈춘다.
   // PiP 창은 화면에 보이는 별도 문서이므로 PiP 창의 타이머로 갱신해야 게임 위에서도 최신 상태가 유지된다.
   startUpdateLoop() {
@@ -159,6 +166,12 @@ class PipController {
       if (!this.isPipActive || this.pipWindow !== pipWindow) return;
       const rune = this.readStatus('rune-status-pill');
       const popup = this.readStatus('popup-status-pill');
+      const title = pipWindow.document.getElementById('pip-title');
+      const countdown = this.readCountdown();
+      if (title) {
+        title.textContent = countdown || PipController.TITLE;
+        title.className = countdown ? 'status-title countdown' : 'status-title';
+      }
       const pipRune = pipWindow.document.getElementById('pip-rune-pill');
       const pipPopup = pipWindow.document.getElementById('pip-popup-pill');
       if (pipRune && rune.text) {
@@ -196,9 +209,10 @@ class PipController {
       ctx.fillStyle = '#0a0d14';
       ctx.fillRect(0, 0, w, h);
 
-      ctx.fillStyle = '#a4b0be';
-      ctx.font = 'bold 12px sans-serif';
-      ctx.fillText('🪶 룬·거탐 저부하 집중 감지', 16, 28);
+      const countdown = this.readCountdown();
+      ctx.fillStyle = countdown ? '#ffd35b' : '#a4b0be';
+      ctx.font = countdown ? 'bold 18px sans-serif' : 'bold 12px sans-serif';
+      ctx.fillText(countdown || PipController.TITLE, 16, 28);
 
       ctx.fillStyle = rune.alert ? '#ff4757' : '#2ed573';
       ctx.font = 'bold 16px sans-serif';
@@ -209,6 +223,8 @@ class PipController {
     }, 200);
   }
 }
+
+PipController.TITLE = '🪶 룬·거탐 저부하 집중 감지';
 
 if (typeof module === 'object' && module.exports) module.exports = { PipController };
 if (typeof window === 'object') window.pipController = new PipController();

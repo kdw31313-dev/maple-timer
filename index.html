@@ -60,6 +60,8 @@
           게임 창을 한 번 공유하면 켜 둔 룬·거탐·버프·경험치 감시가 모두 같은 화면을 사용합니다.
         </div>
 
+        <div id="popup-countdown" role="timer" aria-label="거짓말 탐지기 시간" hidden style="margin:10px 0;padding:12px 16px;border-radius:12px;background:#3a1015;color:#ffd35b;font-size:28px;font-weight:800;text-align:center"></div>
+
         <!-- 화면 공유 뷰포트 및 ROI 오버레이 -->
         <div class="video-container" id="video-container">
           <video id="game-video" autoplay playsinline muted class="hidden"></video>
@@ -162,7 +164,7 @@
 
   <!-- 스크립트 불러오기 모듈 -->
   <script src="js/storage.js?v=20260812-3"></script>
-  <script src="js/telegramNotifier.js?v=2026-12-27.1"></script><script type="module" src="js/telegramSettings.js?v=20261215-2"></script>
+  <script src="js/telegramNotifier.js?v=2026-12-27.2"></script><script type="module" src="js/telegramSettings.js?v=20261215-2"></script>
   <script src="js/audioNotifier.js?v=20261212-private-photo"></script>
   <script src="js/거탐인식기기준.js?v=20260818-1"></script>
   <script src="js/버프인식기기준.js?v=20260917-1"></script>
@@ -173,8 +175,9 @@
   <script src="js/룬검출정확도.js?v=20261215-4"></script>
   <script src="js/거탐검출정확도.js?v=2026-12-26.1"></script>
   <script src="js/screenCapture.js?v=2026-12-26.1"></script>
-  <script src="js/pipController.js?v=20261209-review1"></script>
+  <script src="js/pipController.js?v=2026-12-27.2"></script>
+  <script src="js/popupCountdown.js?v=2026-12-27.2"></script>
   <script src="js/app.js?v=20261209-review1"></script>
-  <script type="module" src="js/monitors/main.js?v=20261215-4"></script>
+  <script type="module" src="js/monitors/main.js?v=2026-12-27.2"></script>
 </body>
 </html>
