@@ -1,6 +1,6 @@
 import { bindPopupReview } from './popup-review.js?v=20261215-2';
 import { pickRegion } from './region-picker.js?v=20261103-zoom';
-import { LABELS, BUFFS, KEY, loadConfig, saveConfig, ExperienceTracker, AlertGate } from './state.js?v=20261103-rows';
+import { LABELS, BUFFS, KEY, loadConfig, saveConfig, ExperienceTracker, ExperienceRest, REST_AFTER, AlertGate } from './state.js?v=20261228-rest';
 import { WorkerPool, cropVideo } from './workers.js?v=20261103-rows';
 import { composeRuneStatus } from './rune-status.js?v=20261209-review1';
 
@@ -9,6 +9,7 @@ const root = document.getElementById('monitor-toolbox');
 const pool = new WorkerPool();
 const gate = new AlertGate();
 const exp = new ExperienceTracker();
+const expRest = new ExperienceRest();
 const statuses = {}, hits = new Map(), errors = new Map();
 let generation = 0, streaming = false, lastRune = 0, lastLegacyRune = 0;
 const soundPresets = [['chime','맑은 벨'],['rune','룬 아르페지오'],['beep','삐삐'],['siren','사이렌'],['bell','딩동'],['harp','하프']];
@@ -45,6 +46,22 @@ function setRuneSource(source, value) {
   renderRune();
 }
 
+// 휴식 중 표시. 작은 창(PIP)은 window.experienceRestText를 읽는다.
+function showRest(resting) {
+  const text = resting ? '😴 경험치 휴식 중' : '';
+  if ((window.experienceRestText || '') === text) return;
+  window.experienceRestText = text;
+  const box = document.getElementById('experience-rest');
+  if (box) {
+    box.textContent = text && text + ' · 다시 오르면 바로 풀려요';
+    box.hidden = !text;
+  }
+}
+function resetExperience() {
+  exp.reset();
+  expRest.reset();
+  showRest(false);
+}
 function setStatus(key, message) {
   if (key === 'rune') {
     runeSources.notice = message;
@@ -67,7 +84,7 @@ function rules(key, item) {
         `<option value="${id}" ${item.mode===id?'selected':''}>${label}</option>`).join('')}
     </select>`;
   }
-  if (key === 'exp') return `<label><input aria-label="경험치 무변동 기준 초" type="number" min="3" max="300" data-field="stall" value="${esc(item.stall)}">초 변화 없음</label>`;
+  if (key === 'exp') return `<label><input aria-label="경험치 무변동 기준 초" type="number" min="3" max="300" data-field="stall" value="${esc(item.stall)}">초 정체 · 5번이면 휴식</label>`;
   return `<label><input aria-label="버프 종료 전 알림 초" type="number" min="0" max="120" data-field="lead" value="${esc(item.lead)}">초 전</label>
     <details class="buff-groups">
       <summary>버프 <span data-group-count>${item.groups.length}</span>종</summary>
@@ -224,7 +241,7 @@ root.addEventListener('change', async event => {
       errors.clear();
       hits.clear();
       gate.reset();
-      exp.reset();
+      resetExperience();
       synchronize();
     }
     persist();
@@ -309,7 +326,7 @@ function selectRegion(key) {
     onSave(roi) {
       config.items[key].roi = roi;
       generation++;
-      exp.reset();
+      resetExperience();
       gate.reset();
       persist();
       synchronize();
@@ -319,9 +336,9 @@ function selectRegion(key) {
 async function analyze(key,video,epoch){const item=config.items[key];if(!item.enabled)return;const capture=cropVideo(video,item.roi);const now=Date.now();let result;
  if(key==='rune'){if(item.mode==='legacy')return;result=await pool.call(key,{type:'detect-v15',...capture,context:{engine:'v15',frameId:'native:'+now,sampledAt:now,roi:capture.roi,sourceSize:capture.sourceSize}});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const active=result.result?.objects?.length>0;setRuneSource('precision',{active,text:active?'룬 발견':'정밀 미니맵 감시 중'});if(stable('rune-model',active)){lastRune=now;emit('rune','미니맵에서 룬이 감지됐어요.',item,{imageData:capture.imageData,sampledAt:now,runeBoxes:result.result.objects.map(o=>o.roiBox)});}else if(!active&&now-Math.max(lastRune,lastLegacyRune)>5000)gate.reset('rune');}
  if(key==='buff'){if(!item.groups.length){setStatus(key,'감시할 버프 그룹을 선택해주세요.');return;}result=await pool.call(key,{type:'process',imageData:capture.imageData,sourceSize:{width:capture.imageData.width,height:capture.imageData.height},activeGroups:item.groups,buffSlotInputMode:'croppedRoi',sampledAt:now});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const rows=result.bestByGroup||[];let found=0;for(const row of Array.isArray(rows)?rows:Object.values(rows)){if(!row.accepted||!item.groups.includes(row.group))continue;const seconds=row.countdown?.totalSeconds;if(!Number.isFinite(seconds))continue;found++;const id='buff:'+row.group,active=seconds<=item.lead;if(stable(id,active))emit(id,(BUFFS.find(x=>x.id===row.group)?.name||'버프')+' 종료까지 '+seconds+'초',item,{imageData:capture.imageData,sampledAt:now});if(!active)gate.reset(id);}setStatus(key,result.performance?.matcherModelStatus==='loading'?'버프 모델 준비 중':found+'개 버프 시간 인식 · 감시 중');}
- if(key==='exp'){result=await pool.call(key,{type:'process',sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,barStrips:[],candidates:[{label:'manual',regionPixels:capture.roi,imageData:capture.imageData}],includePreview:false});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const state=exp.observe(result.reading,Date.now(),item.stall);if(state.stalled)emit('exp','경험치가 '+state.seconds+'초 동안 오르지 않았어요.',item,{imageData:capture.imageData,sampledAt:now});else gate.reset('exp');setStatus(key,state.ready?'경험치 '+state.value+' · '+state.seconds+'초 유지':'경험치 숫자 판독 대기 · 영역을 확인하세요');}
+ if(key==='exp'){result=await pool.call(key,{type:'process',sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,barStrips:[],candidates:[{label:'manual',regionPixels:capture.roi,imageData:capture.imageData}],includePreview:false});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const state=exp.observe(result.reading,Date.now(),item.stall);const rest=expRest.observe(state,item.stall);showRest(rest.resting);if(!state.stalled)gate.reset('exp');else if(!rest.resting)emit('exp','경험치가 '+state.seconds+'초 동안 오르지 않았어요.',item,{imageData:capture.imageData,sampledAt:now});setStatus(key,rest.resting?'😴 휴식 중 · 오르면 풀려요':state.ready?'경험치 '+state.value+' · '+state.seconds+'초 유지'+(rest.count?' · 정체 '+rest.count+'/'+REST_AFTER+'번':''):'경험치 숫자 판독 대기 · 영역을 확인하세요');}
 }
-async function tick(){try{const manager=window.screenCaptureManager,video=manager?.videoEl;const live=manager?.isStreaming&&video?.readyState>=2;if(!live){if(streaming){generation++;pool.close();gate.reset();exp.reset();hits.clear();resetRuneSources();for(const key in LABELS)setStatus(key,config.items[key].enabled?'화면 공유 대기':'감시 꺼짐');}streaming=false;return;}streaming=true;const epoch=generation;for(const key of ['rune','buff','exp']){if(!config.items[key].enabled){setStatus(key,'감시 꺼짐');continue;}if(Date.now()<(errors.get(key)||0))continue;try{await analyze(key,video,epoch);}catch(error){errors.set(key,Date.now()+10000);setStatus(key,'감지 오류 · '+error.message);}if(epoch!==generation)break;}}finally{setTimeout(tick,500);}}
+async function tick(){try{const manager=window.screenCaptureManager,video=manager?.videoEl;const live=manager?.isStreaming&&video?.readyState>=2;if(!live){if(streaming){generation++;pool.close();gate.reset();resetExperience();hits.clear();resetRuneSources();for(const key in LABELS)setStatus(key,config.items[key].enabled?'화면 공유 대기':'감시 꺼짐');}streaming=false;return;}streaming=true;const epoch=generation;for(const key of ['rune','buff','exp']){if(!config.items[key].enabled){setStatus(key,'감시 꺼짐');continue;}if(Date.now()<(errors.get(key)||0))continue;try{await analyze(key,video,epoch);}catch(error){errors.set(key,Date.now()+10000);setStatus(key,'감지 오류 · '+error.message);}if(epoch!==generation)break;}}finally{setTimeout(tick,500);}}
 const captureManager = window.screenCaptureManager;
 const popupRecording = bindPopupReview(document.getElementById('popup-recording'), captureManager,
   () => config.items.popup.enabled);
@@ -365,7 +382,7 @@ captureManager.stopCapture = () => {
   generation++;
   pool.close();
   gate.reset();
-  exp.reset();
+  resetExperience();
   hits.clear();
   resetRuneSources();
   return originalStop();

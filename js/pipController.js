@@ -151,9 +151,10 @@ class PipController {
   }
 
   // 거탐을 감지한 뒤 1분 동안만 남은 시간(못 읽었으면 지난 시간)을 제목 자리에 보여 준다.
+  // 그 밖에는 경험치 휴식 중임을 같은 자리에 보여 준다.
   readCountdown() {
     const text = globalThis.popupCountdown?.text() || '';
-    return text && '⏱ ' + text;
+    return text ? '⏱ ' + text : globalThis.experienceRestText || '';
   }
 
   // 메인 탭이 가려지거나 최소화되면 그 문서의 requestAnimationFrame은 멈춘다.
