@@ -171,3 +171,38 @@ test('이름표가 안내보다 먼저 읽혀도 다른 자리의 진짜 안내�
     assert.ok(alerts[0].evidence.analysisBox.x < 100, '상자는 진짜 안내 자리여야 한다');
   }
 });
+
+// ── 클릭 준비형 후보의 자리 확인 ────────────────────────────────────
+// 보라 바탕에 금색 줄이 있는 배경 장식을 그린다. 색 배치는 클릭준비거탐회귀와 같다.
+const PANEL_COLORS = [[[95,120,153],[95,111,142],[79,76,114],[111,97,111],[101,83,122],[73,76,119],[76,95,138],[94,102,130]],[[71,100,134],[74,80,108],[92,80,113],[119,93,106],[121,84,119],[115,81,126],[90,74,120],[74,74,108]],[[87,102,124],[81,76,101],[111,91,100],[122,95,103],[129,93,107],[134,88,119],[112,75,127],[50,44,84]],[[97,103,122],[81,77,95],[102,85,95],[107,89,99],[109,82,105],[118,80,118],[112,72,122],[72,61,83]],[[104,97,136],[87,86,94],[121,104,81],[120,101,90],[132,113,109],[122,89,109],[111,73,121],[97,87,107]],[[107,88,151],[93,90,97],[114,100,82],[117,95,91],[127,101,96],[128,94,105],[113,84,124],[82,89,104]],[[132,94,153],[116,94,124],[106,95,94],[106,88,93],[112,92,103],[123,95,116],[130,118,154],[118,123,152]],[[145,113,111],[172,151,121],[181,157,114],[163,123,106],[160,129,103],[162,141,115],[178,150,132],[172,146,111]]];
+const panel = {width: 104, height: 120, rgba: new Uint8Array(104 * 120 * 4)};
+for (let y = 0; y < 120; y++) for (let x = 0; x < 104; x++) {
+  const sx = x >> 2, sy = y >> 2, line = [3, 9, 15, 21, 27].findIndex(top => sy === top || sy === top + 1);
+  const inset = line === 0 ? 8 : line === 4 ? 2 : 4;
+  const color = line >= 0 && sx >= inset && sx < 26 - inset ? [218, 174, 70]
+    : PANEL_COLORS[Math.min(7, Math.floor(sy * 8 / 30))][Math.min(7, Math.floor(sx * 8 / 26))];
+  panel.rgba.set([...color, 252], (y * 104 + x) * 4);
+}
+
+test('금색 줄 배경 장식은 화면 다른 자리의 이름표 흔적만으로 알리지 않는다', () => {
+  const frames = Array.from({length: 8}, (_, i) => bigFrame([
+    {item: panel, x: 740, y: 200}, {item: nameTags[0], x: 260, y: 258}
+  ], i));
+  // 옛 순서였다면 울렸을 장면임을 먼저 보인다: 문구 흔적은 화면 어딘가에 있고, 장식은 클릭 준비형 후보다.
+  assert.ok(Math.min(...frames.map(image => imageAnalyzer.scoreActivationPhrase(image.textImage).probability)) >= .5);
+  const bare = frames.map(({textImage, phraseZoom, zooms, ...image}) => image);
+  assert.equal(play(bare)[0]?.evidence.structuralEvidence, 'click-instruction-panel');
+  assert.equal(play(frames).length, 0);
+});
+
+test('배경 장식과 이름표가 함께 있어도 진짜 안내는 1.5초 안에 알린다', () => {
+  for (const item of zoomPhrases) {
+    const alerts = play(Array.from({length: 6}, (_, i) => bigFrame([
+      {item: panel, x: 740, y: 200}, {item: nameTags[0], x: 520, y: 420},
+      {item, color: COLORS.노랑, bubble: [90, 70, 130], x: 240 + i * 6, y: 260}
+    ], i)));
+    assert.equal(alerts.length, 1, item.name);
+    assert.ok(alerts[0].at <= 1500);
+    assert.ok(alerts[0].evidence.analysisBox.x < 110, '상자는 진짜 안내 자리여야 한다');
+  }
+});

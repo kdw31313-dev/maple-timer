@@ -1481,14 +1481,16 @@
     const circle = findCircularClickDetector(imageData);
     if (phrase && phrase.probability < PHRASE_TRACE) return circle;
     const clickPrompt = findClickInstructionPanel(imageData);
-    const banner = clickPrompt || findActivationBanner(imageData);
+    let banner = clickPrompt || findActivationBanner(imageData);
     if (!banner) return circle;
     if (!phrase) phrase = phraseEvidence(imageData);
     if (phrase?.confirmed) return phraseMatch(imageData, phrase.confirmed);
     // 문구 흔적이 전혀 없는 색·줄 배열은 꽃·스킬창·인벤토리 같은 배경이다.
     if (phrase && phrase.probability < PHRASE_TRACE) return circle;
-    if (clickPrompt) return clickPrompt;
-    if (phrase && !hasPhraseTraceNear(imageData, phrase, banner)) return circle;
+    // 클릭 준비형도 같은 안내 문구다. 화면 다른 곳의 이름표 흔적만으로 배경 장식을 통과시키지 않는다.
+    if (clickPrompt && (!phrase || hasPhraseTraceNear(imageData, phrase, clickPrompt))) return clickPrompt;
+    if (clickPrompt) banner = findActivationBanner(imageData);
+    if (!banner || (phrase && !hasPhraseTraceNear(imageData, phrase, banner))) return circle;
     if (!circle) return banner;
     return (circle.structuralStrength || 0) > (banner.structuralStrength || 0)
       ? circle
