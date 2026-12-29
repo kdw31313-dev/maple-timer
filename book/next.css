@@ -1,0 +1,30 @@
+/* 다음에 뭐 할까 (next.js) */
+.nx-card{margin-bottom:12px}
+.nx-top,.nx-pick ul,.nx-l,.nx-no,.nx-t{list-style:none;padding:0}
+.nx-top{counter-reset:nx}
+.nx-top li,.nx-pick li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 10px;padding:7px 0;border-top:1px solid var(--line);word-break:keep-all}
+.nx-top li:first-child,.nx-pick li:first-child{border-top:0}
+.nx-top li>span:before{counter-increment:nx;content:counter(nx) '. ';color:var(--t3)}
+.nx-top b,.nx-pick li b{font-weight:600;color:var(--good);text-align:right;white-space:nowrap}
+.nx-top i,.nx-pick li i{grid-column:1/-1;font-style:normal;font-size:13px;color:var(--t3)}
+.nx-top i:before,.nx-pick li i:before{content:'비용 '}
+.nx-b input[type=number]{width:9em;min-height:40px}
+.nx-pick{background:var(--s2);border-radius:10px;padding:6px 12px 10px}
+.nx-pick p{font-size:14px;margin-top:6px}
+.nx{padding:12px 0;border-top:1px solid var(--line)}
+.nx-l>.nx:first-child{border-top:0}
+.nx-h{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;word-break:keep-all}
+.nx-h b{font-weight:600}
+.nx-h .ico{width:32px;height:32px;border-radius:8px;background:var(--s2);display:grid;place-items:center;overflow:hidden}
+.nx-h .ico img{image-rendering:pixelated}
+.nx-h .ico:empty{display:none}
+.nx-k{color:var(--acc-ink);font-size:14px}
+.nx-s{font-size:14px;word-break:keep-all;overflow-wrap:anywhere}
+.nx-n{display:grid;grid-template-columns:1.25fr 1fr 1.25fr;gap:8px;margin-top:6px}
+.nx-n span{display:block;font-size:12px;color:var(--t3)}
+.nx-n b{display:block;font-size:14px;font-weight:600;word-break:keep-all}
+.nx-m{font-size:13px;color:var(--t3);margin-top:4px;word-break:keep-all;overflow-wrap:anywhere}
+.nx-w{font-size:14px;margin-bottom:6px}
+.nx-no li,.nx-t li{padding:7px 0;border-top:1px solid var(--line);font-size:14px;word-break:keep-all}
+.nx-no li:first-child,.nx-t li:first-child{border-top:0}
+.nx-v{font-size:14px;margin:8px 0;word-break:keep-all}.nx-v b{color:var(--acc-ink);font-weight:600}

@@ -1,9 +1,9 @@
 // 메이플 참고서 화면. 잠긴 자료(book-data 가지)를 링크 # 뒤의 열쇠로 이 브라우저 안에서만 풀어 보여준다.
 (function () {
   "use strict";
-  const C = window.BookCalc, E = window.BookEnh, SUN = window.BookSunday;
+  const C = window.BookCalc, E = window.BookEnh, SUN = window.BookSunday, NX = window.BookNext;
   const OWNER = "kdw31313-dev", REPO = "maple-timer", BR = "book-data", FILE = "book.enc.json";
-  const LS = { key: "maplebook.k", party: "maplebook.party", ui: "maplebook.ui", board: "maplebook.board", spec: "maplebook.spec", exp: "maplebook.exp" };
+  const LS = { key: "maplebook.k", party: "maplebook.party", ui: "maplebook.ui", board: "maplebook.board", spec: "maplebook.spec", exp: "maplebook.exp", budget: "maplebook.budget" };
   const H = { hourly: 4.5, daily: 30, auction: 13, notice: 8 };
   const TABS = ["home", "char", "todo", "money", "auction", "grow", "news"];
   const $ = (s) => document.querySelector(s);
@@ -562,6 +562,7 @@
       <p class="note">기본 300%는 검은 마법사 방어율이에요. 넥슨 조회가 보스 방어율을 주지 않아 널리 알려진 값을 써요</p>`;
     const r = C.specLines(s, def, pf.sizes);
     if (r.blocked) return h + `<p class="warn">이 방어율은 지금 방어율 무시로 뚫지 못해요(딜 0). 방어율을 낮춰 보세요</p>`;
+    h += nextHtml(c, s, def);
     const top = r.rows[0];
     h += `<section class="card"><h3>한 줄 올리면 보스 딜이 얼마나 오를까</h3>
       ${top ? `<p class="lead">지금은 <b>${esc(top.label)} ${esc(top.size)}${esc(top.unit)}</b>가 가장 효율이 좋아요</p>` : ""}
@@ -583,6 +584,28 @@
       </div><p class="note">보스 딜 = (주스탯×4 + 부스탯) × ${esc(s.att)} × (1 + 데미지 + 보스 데미지) × 크리티컬(1 + 35% + 크뎀) × (1 − 방어율 × (1 − 방무)) × (1 + 최종 데미지). 주·부스탯은 넥슨 스탯공격력으로 검산했어요(${esc(s.how)}).
       ${s.notes && s.notes.length ? esc(s.notes.join(" · ")) : ""} 넣지 않은 것: 헥사 스탯 값, 직업 기술의 %, 무기 숙련도, 스킬 퍼센트(비율이라 빠짐)</p></details>`;
     return h;
+  }
+  // 다음에 뭐 할까(next.js). 목표 세팅은 goal-data.json, 매물은 이미 받은 옥션 감시 결과만 쓴다.
+  function goalData() {
+    if (state.goal || state.goalLoading) return state.goal;
+    state.goalLoading = true;
+    fetch("goal-data.json?v=20261229-1", { cache: "no-cache" }).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => {
+      state.goal = d || { failed: true }; state.goalLoading = false;
+      if (state.tab === "grow" && state.sub === "spec") render();
+    });
+    return null;
+  }
+  function nextHtml(c, s, def) {
+    const g = goalData(), box = (t) => `<section class="card nx-card" id="next-todo"><h3>다음에 뭐 할까</h3><p class="dim">${esc(t)}</p></section>`;
+    if (!g) return box("목표 세팅을 불러오는 중");
+    if (g.failed) return box("목표 세팅을 불러오지 못했어요. 지금 갱신을 눌러 주세요");
+    const icons = iconIndex(), a = state.data.auction, chal = C.isChallengers(worldOf(c)), okA = a && !a.error && a.rows;
+    const p = NX.plan({ spec: s, equip: c.equip && c.equip.data, goal: g, rows: chal && okA ? a.rows : null, setTable: state.data.setTable || {}, partIndex: partIndex(), level: levelOf(c), def });
+    if (!p) return box("장비 자료가 없어 비교하지 못했어요");
+    return NX.html(p, Number(store.get(LS.budget)) || 0, { esc, img, iconOf: (n) => icons.get(n), source: g.source,
+      classNote: classOf(c) === g.source.cls ? "" : `목표가 ${g.source.cls}용이라 이 직업에는 어림값이에요`,
+      auctionAt: chal && okA && a.newest ? (C.kstText(a.newest) || "") + " 감시" : "",
+      noAuction: !chal ? "옥션 감시는 챌린저스 월드 기준이라 이 캐릭터는 매물을 추천하지 않아요" : !okA ? "옥션 감시 자료를 읽지 못했어요" : "" });
   }
   function specSwapHtml(c, s, def) {
     const a = state.data.auction;
@@ -903,6 +926,11 @@
     if (e.target.dataset && e.target.dataset.party) {
       const n = Math.max(1, Math.min(6, parseInt(e.target.value, 10) || 1));
       state.party[e.target.dataset.party] = n; store.set(LS.party, JSON.stringify(state.party)); render();
+    }
+    if (e.target.id === "nx-budget") {
+      const n = Number(e.target.value);
+      if (n > 0) store.set(LS.budget, String(n)); else store.del(LS.budget);
+      render(); return;
     }
     if (e.target.id === "sp-def" || e.target.id === "sp-def-c") {
       const p = specPrefs();

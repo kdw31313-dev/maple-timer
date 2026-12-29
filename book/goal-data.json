@@ -1,0 +1,539 @@
+{
+ "v": 1,
+ "source": {
+  "title": "지명 영상 노적자·익스트림 스우·흉성 2인 세팅",
+  "url": "https://youtu.be/AWHJ7mvEoKQ",
+  "range": "46:36~61:30",
+  "date": "2026-10-22",
+  "taken": "2026-12-29",
+  "cls": "비숍",
+  "hexa": 58293
+ },
+ "note": "강화 비용은 영상에서 말한 기댓값(2026-10-22 기준). 운에 따라 크게 다르고 지금 값과 다를 수 있음. from이 null이면 몇 성부터인지 영상에 없어 비용 계산에 쓰지 않음.",
+ "goals": [
+  {
+   "id": "helm",
+   "slots": [
+    "모자"
+   ],
+   "name": "에테르넬 메이지햇",
+   "match": "^에테르넬 ",
+   "star": 18,
+   "pot": {
+    "main": 10,
+    "cool": 2
+   },
+   "potText": "재사용 대기시간 2초 · INT 10%",
+   "add": {
+    "main": 5,
+    "attFlat": 11
+   },
+   "addText": "INT 5% · 마력 11",
+   "extra": "추옵 90 + 올5% · 주흔 15%",
+   "enh": {
+    "from": null,
+    "to": 18,
+    "eok": 33.4
+   }
+  },
+  {
+   "id": "face",
+   "slots": [
+    "얼굴장식"
+   ],
+   "name": "루즈 컨트롤 머신 마크",
+   "match": "^루즈 컨트롤 머신 마크$",
+   "star": 18,
+   "pot": {
+    "main": 15
+   },
+   "potText": "INT 9+6%",
+   "add": {
+    "main": 4,
+    "attFlat": 10
+   },
+   "addText": "INT 4% · 마력 10",
+   "extra": "추옵 60 + 올6% · 프악공 완작"
+  },
+  {
+   "id": "eye",
+   "slots": [
+    "눈장식"
+   ],
+   "name": "블랙빈 마크",
+   "match": "^블랙빈 마크$",
+   "star": 18,
+   "pot": {
+    "main": 15
+   },
+   "potText": "INT 9+6%",
+   "add": {
+    "main": 4,
+    "attFlat": 10
+   },
+   "addText": "INT 4% · 마력 10",
+   "extra": "추옵 58 + 올6% · 프악공 완작"
+  },
+  {
+   "id": "ear",
+   "slots": [
+    "귀고리"
+   ],
+   "name": "에스텔라 이어링",
+   "match": "^에스텔라 이어링$",
+   "star": 18,
+   "pot": {
+    "main": 15
+   },
+   "potText": "INT 9+6%",
+   "add": {
+    "main": 4,
+    "attFlat": 10
+   },
+   "addText": "INT 4% · 마력 10",
+   "extra": "추옵 66 + 올5% · 프악공 완작"
+  },
+  {
+   "id": "ring-angel",
+   "slots": [
+    "반지1",
+    "반지2",
+    "반지3",
+    "반지4"
+   ],
+   "name": "가디언 엔젤 링",
+   "match": "가디언 엔젤 링$",
+   "star": 18,
+   "pot": {
+    "main": 15
+   },
+   "potText": "INT 9+6%",
+   "add": {
+    "main": 4,
+    "attFlat": 10
+   },
+   "addText": "INT 4% · 마력 10",
+   "extra": "프악공 완작"
+  },
+  {
+   "id": "ring-meister",
+   "slots": [
+    "반지1",
+    "반지2",
+    "반지3",
+    "반지4"
+   ],
+   "name": "마이스터링",
+   "match": "^마이스터링$",
+   "star": 22,
+   "pot": {
+    "main": 27
+   },
+   "potText": "INT 12+9% · 올스탯 6%",
+   "add": {
+    "main": 4,
+    "attFlat": 10
+   },
+   "addText": "INT 4% · 마력 10",
+   "extra": "놀긍 + 프악공 완작",
+   "enh": {
+    "from": 0,
+    "to": 22,
+    "eok": 57.3
+   }
+  },
+  {
+   "id": "ring-fear",
+   "slots": [
+    "반지1",
+    "반지2",
+    "반지3",
+    "반지4"
+   ],
+   "name": "거대한 공포",
+   "match": "^거대한 공포$",
+   "star": 18,
+   "pot": {
+    "main": 27
+   },
+   "potText": "INT 12+9% · 올스탯 6%",
+   "add": {
+    "main": 4,
+    "attFlat": 10
+   },
+   "addText": "INT 4% · 마력 10",
+   "extra": "놀긍 + 프악공 완작",
+   "enh": {
+    "from": 0,
+    "to": 18,
+    "eok": 49
+   }
+  },
+  {
+   "id": "ring-seed",
+   "slots": [
+    "반지1",
+    "반지2",
+    "반지3",
+    "반지4"
+   ],
+   "name": "리스트레인트 링 4레벨 · 컨티뉴어스 링 4레벨",
+   "match": "(리스트레인트|컨티뉴어스) 링$",
+   "star": null,
+   "pot": null,
+   "potText": null,
+   "add": null,
+   "addText": null,
+   "extra": "둘 다 갖추기",
+   "seed": 4
+  },
+  {
+   "id": "pen-domi",
+   "slots": [
+    "펜던트",
+    "펜던트2"
+   ],
+   "name": "도미네이터 펜던트",
+   "match": "^도미네이터 펜던트$",
+   "star": 18,
+   "pot": {
+    "main": 15
+   },
+   "potText": "INT 9+6%",
+   "add": {
+    "main": 4,
+    "attFlat": 10
+   },
+   "addText": "INT 4% · 마력 10",
+   "extra": "추옵 56 + 올6% · 파편작"
+  },
+  {
+   "id": "pen-day",
+   "slots": [
+    "펜던트",
+    "펜던트2"
+   ],
+   "name": "데이브레이크 펜던트",
+   "match": "^데이브레이크 펜던트$",
+   "star": 18,
+   "pot": {
+    "main": 15
+   },
+   "potText": "INT 9+6%",
+   "add": {
+    "main": 4,
+    "attFlat": 10
+   },
+   "addText": "INT 4% · 마력 10",
+   "extra": "추옵 56 + 올6% · 프악공 완작"
+  },
+  {
+   "id": "belt",
+   "slots": [
+    "벨트"
+   ],
+   "name": "분노한 자쿰의 벨트",
+   "match": "^분노한 자쿰의 벨트$",
+   "star": 18,
+   "pot": {
+    "main": 15
+   },
+   "potText": "INT 9+6%",
+   "add": {
+    "main": 4,
+    "attFlat": 10
+   },
+   "addText": "INT 4% · 마력 10",
+   "extra": "추옵 64 + 올6% · 프악공 완작"
+  },
+  {
+   "id": "pocket",
+   "slots": [
+    "포켓 아이템"
+   ],
+   "name": "저주받은 청의 마도서",
+   "match": "^저주받은 .+의 마도서$",
+   "star": null,
+   "pot": null,
+   "potText": null,
+   "add": null,
+   "addText": null,
+   "extra": "추옵 91 + 올5% (150급에 가까운 것)"
+  },
+  {
+   "id": "heart",
+   "slots": [
+    "기계 심장"
+   ],
+   "name": "플라즈마 하트",
+   "match": "^플라즈마 하트$",
+   "star": 18,
+   "pot": {
+    "main": 21
+   },
+   "potText": "INT 12+9%",
+   "add": {
+    "main": 4,
+    "attFlat": 10
+   },
+   "addText": "INT 4% · 마력 10",
+   "extra": "매지컬 10작",
+   "checkFirst": "티어 보상에 플라즈마 하트 업그레이드 모듈이 있어요. 사지 말고 보상부터 확인하세요"
+  },
+  {
+   "id": "emblem",
+   "slots": [
+    "엠블렘"
+   ],
+   "name": "미트라의 분노",
+   "match": "^미트라의 분노",
+   "star": null,
+   "pot": {
+    "ign": [
+     40
+    ],
+    "attPct": 18
+   },
+   "potText": "방어율 무시 40% · 마력 9+9%",
+   "add": {
+    "attPct": 15
+   },
+   "addText": "마력 9+6%",
+   "extra": "윗잠·에디 합쳐 5줄 이상"
+  },
+  {
+   "id": "sub",
+   "slots": [
+    "보조무기"
+   ],
+   "name": "직업 보조무기",
+   "match": ".",
+   "star": null,
+   "pot": {
+    "boss": 40,
+    "ign": [
+     30
+    ],
+    "attPct": 9
+   },
+   "potText": "보스 데미지 40% · 방어율 무시 30% · 마력 9%",
+   "add": {
+    "attPct": 21
+   },
+   "addText": "마력 12+9%",
+   "extra": "윗잠·에디 합쳐 5줄"
+  },
+  {
+   "id": "weapon",
+   "slots": [
+    "무기"
+   ],
+   "name": "제네시스 무기",
+   "match": "^제네시스 ",
+   "star": 22,
+   "pot": {
+    "boss": 70,
+    "attPct": 9
+   },
+   "potText": "보스 데미지 40+30% · 마력 9%",
+   "add": {
+    "attPct": 21,
+    "main": 9
+   },
+   "addText": "마력 12+9% · INT 9%",
+   "extra": "윗잠·에디 합쳐 5줄 이상"
+  },
+  {
+   "id": "top",
+   "slots": [
+    "상의"
+   ],
+   "name": "에테르넬 메이지로브",
+   "match": "^에테르넬 ",
+   "star": 18,
+   "pot": {
+    "main": 17
+   },
+   "potText": "INT 10+7%",
+   "add": {
+    "main": 5,
+    "attFlat": 11
+   },
+   "addText": "INT 5% · 마력 11",
+   "extra": "추옵 90 + 올5% · 주흔 15%"
+  },
+  {
+   "id": "bottom",
+   "slots": [
+    "하의"
+   ],
+   "name": "에테르넬 메이지팬츠",
+   "match": "^에테르넬 ",
+   "star": 18,
+   "pot": {
+    "main": 17
+   },
+   "potText": "INT 10+7%",
+   "add": {
+    "main": 5,
+    "attFlat": 11
+   },
+   "addText": "INT 5% · 마력 11",
+   "extra": "추옵 90 + 올5% · 주흔 15%"
+  },
+  {
+   "id": "shoulder",
+   "slots": [
+    "어깨장식"
+   ],
+   "name": "에테르넬 메이지숄더",
+   "match": "^에테르넬 ",
+   "star": 18,
+   "pot": {
+    "main": 17
+   },
+   "potText": "INT 10+7%",
+   "add": {
+    "main": 5,
+    "attFlat": 11
+   },
+   "addText": "INT 5% · 마력 11",
+   "extra": "주흔 15%",
+   "enh": {
+    "from": 17,
+    "to": 18,
+    "eok": 16.3
+   }
+  },
+  {
+   "id": "glove",
+   "slots": [
+    "장갑"
+   ],
+   "name": "아케인셰이드 메이지글러브",
+   "match": "^아케인셰이드 ",
+   "star": 18,
+   "pot": {
+    "main": 15
+   },
+   "potText": "INT 9+6%",
+   "add": {
+    "main": 4,
+    "attFlat": 10
+   },
+   "addText": "INT 4% · 마력 10",
+   "extra": "추옵 80 + 올6% · 주흔 15%",
+   "enh": {
+    "from": null,
+    "to": 18,
+    "eok": 16
+   }
+  },
+  {
+   "id": "shoes",
+   "slots": [
+    "신발"
+   ],
+   "name": "아케인셰이드 메이지슈즈",
+   "match": "^아케인셰이드 ",
+   "star": 18,
+   "pot": {
+    "main": 15
+   },
+   "potText": "INT 9+6%",
+   "add": {
+    "main": 4,
+    "attFlat": 10
+   },
+   "addText": "INT 4% · 마력 10",
+   "extra": "추옵 80 + 올6% · 주흔 15%",
+   "enh": {
+    "from": null,
+    "to": 18,
+    "eok": 16
+   }
+  },
+  {
+   "id": "cape",
+   "slots": [
+    "망토"
+   ],
+   "name": "아케인셰이드 메이지케이프",
+   "match": "^아케인셰이드 ",
+   "star": 18,
+   "pot": {
+    "main": 15
+   },
+   "potText": "INT 15%",
+   "add": {
+    "main": 4,
+    "attFlat": 10
+   },
+   "addText": "에픽 2줄",
+   "extra": "추옵 126급 이상 · 주흔 15%"
+  }
+ ],
+ "gear": {
+  "note": "장비 레벨(별 능력치 계산용)과 기본 능력치. 2026-12-29 우리 캐릭터들 장비의 넥슨 공식 옵션 합계에서 추가옵션·별을 빼서 맞는지 확인한 것. 거대한 공포는 가진 캐릭터가 없어 레벨만 알려진 값(200)이고 기본 능력치는 비워 둠. slots는 우리 캐릭터가 실제로 바른 가장 많은 주문서 횟수.",
+  "루즈 컨트롤 머신 마크": {
+   "lv": 160,
+   "main": 10,
+   "att": 10,
+   "slots": 6
+  },
+  "에스텔라 이어링": {
+   "lv": 160,
+   "main": 7,
+   "att": 2,
+   "slots": 7
+  },
+  "여명의 가디언 엔젤 링": {
+   "lv": 160,
+   "main": 5,
+   "att": 2,
+   "slots": 3
+  },
+  "파풀라투스 마크": {
+   "lv": 145,
+   "main": 8,
+   "att": 1,
+   "slots": 6
+  },
+  "블랙빈 마크": {
+   "slots": 6
+  },
+  "도미네이터 펜던트": {
+   "lv": 140,
+   "main": 20,
+   "att": 3,
+   "slots": 6
+  },
+  "데이브레이크 펜던트": {
+   "lv": 140,
+   "main": 8,
+   "att": 2,
+   "slots": 6
+  },
+  "마이스터링": {
+   "lv": 140,
+   "main": 5,
+   "att": 1
+  },
+  "거대한 공포": {
+   "lv": 200
+  },
+  "플라즈마 하트": {
+   "lv": 130,
+   "main": 40,
+   "att": 95,
+   "attHi": 99,
+   "ign": 15,
+   "full": "10작까지 한 값"
+  }
+ },
+ "scroll": {
+  "lo": 4,
+  "hi": 5,
+  "text": "프리미엄 악세서리 주문서 1번에 공/마 4~5"
+ }
+}

@@ -603,7 +603,7 @@
   }
 
   const api = { navFromHash, DIFF, CYCLE, korStat, meso, power, freshness, agoText, kstText, taskState, homework, weeklyBoss, monthlyBoss, bossText, boardCounts, boardDefault, boardPick, priceIndex, bossIncome, splitUpload, keyFromHash, b64urlToBytes, isReboot, isChallengers,
-    BOSS_DEF, DEF_DEFAULT, LINES, dealIndex, critMul, defMul, specChange, specLines, SET_RULES, setOf, parseSetText, setStep, potSum, condPot, swapEstimate, isSeedRing, dayDiff, nextLevel, splitRuns, battleStats, battleCompare,
+    BOSS_DEF, DEF_DEFAULT, LINES, dealIndex, critMul, defMul, specChange, specLines, SET_RULES, setOf, parseSetText, setStep, findSet, potSum, condPot, swapEstimate, isSeedRing, dayDiff, nextLevel, splitRuns, battleStats, battleCompare,
     EXP_MIN, EXP_MAX, AQ, GQ, EPIC, expLevel, reqRatio, expDay, expUnlocks, burnExtra, expDays, expRuns, expFromSched, liveEvents };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.BookCalc = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);
