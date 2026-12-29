@@ -12,6 +12,21 @@
   const POPUP_EVIDENCE_WINDOW_MS = 2500;
   // 안내 문구를 읽은 화면은 두 장이면 확정한다. 안내는 떠다니므로 화면 높이의 이만큼까지 이동을 허용한다.
   const POPUP_PHRASE_TRAVEL = 0.35;
+  // 두 배 해상도 확인 점수가 겨우 문턱만 넘고 제자리에 멈춰 있으면 배경·이름표 겹침이다.
+  // 진짜 안내는 떠다닌다. 짧은 간격으로는 멈췄는지 알 수 없어 이 시간 이상 지켜본 때만 거른다.
+  // 옛 색 규칙 후보(darkRatio 있음)에는 쓰지 않는다.
+  const POPUP_PHRASE_CLEAR = 0.7;
+  const POPUP_PHRASE_STILL_MS = 600;
+  const isStuckFaintPhrase = (entries) => {
+    const first = popupEvidenceBox(entries[0].match);
+    return entries.at(-1).seenAt - entries[0].seenAt >= POPUP_PHRASE_STILL_MS
+      && entries.every(({ match }) => {
+        const box = popupEvidenceBox(match);
+        return box.x === first.x && box.y === first.y
+          && !Number.isFinite(match.structure?.darkRatio)
+          && match.structure?.structuralStrength < POPUP_PHRASE_CLEAR;
+      });
+  };
   const POPUP_PHRASE_OVERRIDE_MS = 8000;
   const POPUP_MAX_COOLDOWN_MS = 3000;
   const POPUP_REPEAT_ALERT_COUNT = 2;
@@ -857,6 +872,7 @@
       const candidateConfirmed = isFloatingActivation
         ? confirmedWithinWindow
         : isPhrase ? state.recentPhraseEvidence.length >= 2
+          && !isStuckFaintPhrase(state.recentPhraseEvidence)
         : state.consecutiveCount >= requiredConsecutive;
 
       // 배경 오탐이나 다른 유형으로 시작된 사건이 남아 있어도(최대 2분), 그 뒤에
@@ -916,7 +932,7 @@
             data: new Uint8ClampedArray(entry.data)
           }));
         this.triggerPopupStructureAlert(alertType, {evidence:{
-          detectorVersion:'2026-12-29.1',
+          detectorVersion:'2026-12-30.1',
           type:alertType,
           detectedType:match.detectedType || alertType,
           templateEvidence:match.templateEvidence || null,
