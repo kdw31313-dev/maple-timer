@@ -1,8 +1,9 @@
 import { bindPopupReview } from './popup-review.js?v=20261215-2';
 import { pickRegion } from './region-picker.js?v=20261103-zoom';
-import { LABELS, BUFFS, KEY, loadConfig, saveConfig, ExperienceTracker, ExperienceRest, REST_AFTER, AlertGate } from './state.js?v=20261228-rest';
+import { LABELS, BUFFS, KEY, loadConfig, saveConfig, ExperienceTracker, ExperienceRest, REST_AFTER, AlertGate } from './state.js?v=20261231-cooldown';
 import { WorkerPool, cropVideo } from './workers.js?v=20261103-rows';
 import { composeRuneStatus } from './rune-status.js?v=20261209-review1';
+import { RuneCooldownTracker, grabRegion, readRuneCooldown, evidenceAround, cooldownText } from './rune-cooldown.js?v=20261231-1';
 
 const config = loadConfig(window.storageManager?.loadConfig());
 const root = document.getElementById('monitor-toolbox');
@@ -10,6 +11,7 @@ const pool = new WorkerPool();
 const gate = new AlertGate();
 const exp = new ExperienceTracker();
 const expRest = new ExperienceRest();
+const runeCooldown = new RuneCooldownTracker();
 const statuses = {}, hits = new Map(), errors = new Map();
 let generation = 0, streaming = false, lastRune = 0, lastLegacyRune = 0;
 const soundPresets = [['chime','맑은 벨'],['rune','룬 아르페지오'],['beep','삐삐'],['siren','사이렌'],['bell','딩동'],['harp','하프']];
@@ -82,7 +84,9 @@ function rules(key, item) {
     return `<select aria-label="룬 감지 방식" data-field="mode">
       ${[['combined','기존 + 정밀'],['precision','정밀 모델'],['legacy','기존 감지']].map(([id,label]) =>
         `<option value="${id}" ${item.mode===id?'selected':''}>${label}</option>`).join('')}
-    </select>`;
+    </select>
+    <label title="화면 오른쪽 위 룬 재사용 대기 아이콘의 남은 시간을 읽어 알려줘요."><input type="checkbox" data-field="cooldown" ${item.cooldown?'checked':''}> 재사용 10·5·3·1분 전 알림</label>
+    <span class="monitor-muted" data-rune-cooldown></span>`;
   }
   if (key === 'exp') return `<label><input aria-label="경험치 무변동 기준 초" type="number" min="3" max="300" data-field="stall" value="${esc(item.stall)}">초 정체 · 5번이면 휴식</label>`;
   return `<label><input aria-label="버프 종료 전 알림 초" type="number" min="0" max="120" data-field="lead" value="${esc(item.lead)}">초 전</label>
@@ -169,7 +173,7 @@ function notify(key, message, item, options) {
     const notifier = window.telegramNotifier;
     delivery = item.telegram
       ? (options?.test ? notifier?.sendAlert(message, key)
-        : notifier?.sendDetectionPhoto(message, key, {
+        : notifier?.sendDetectionPhoto(message, options?.category || key, {
           video:captureManager.videoEl, roi:item.roi, ...options?.evidence,
         }))
       : notifier?.report({ ok: false, skipped: true, message: LABELS[key] + ' 텔레그램 알림이 꺼져 있습니다.' });
@@ -230,7 +234,7 @@ root.addEventListener('change', async event => {
       item.groups = [...groups].map(input => input.dataset.group);
       row.querySelector('[data-group-count]').textContent = item.groups.length;
     }
-    if (!['volume','sound','telegram','repeat'].includes(field)) {
+    if (!['volume','sound','telegram','repeat','cooldown'].includes(field)) {
       if (key === 'rune') {
         // 모드·영역이 바뀌면 이전 경로의 감지 상태가 남지 않게 한다. 안내 문구는 유지한다.
         runeSources.precision = null;
@@ -333,12 +337,41 @@ function selectRegion(key) {
     },
   });
 }
+// 룬 재사용 대기 시간. 룬 감지와 따로 2초마다 오른쪽 위만 읽고, 실패해도 다른 감시는 그대로 돈다.
+let cooldownAt = 0, cooldownBox = null;
+function showCooldown(text) {
+  const element = root.querySelector('[data-rune-cooldown]');
+  if (element && element.textContent !== text) element.textContent = text;
+}
+function resetCooldown(text = '') {
+  runeCooldown.reset();
+  cooldownAt = 0;
+  cooldownBox = null;
+  showCooldown(text);
+}
+function checkRuneCooldown(video) {
+  const item = config.items.rune, now = Date.now();
+  if (!item.enabled || !item.cooldown) { resetCooldown(); return; }
+  if (now - cooldownAt < 2000) return;
+  cooldownAt = now;
+  try {
+    const image = grabRegion(video), reading = readRuneCooldown(image, cooldownBox);
+    if (reading) cooldownBox = reading.box;
+    const state = runeCooldown.observe(reading, now);
+    showCooldown(cooldownText(state));
+    for (const minute of state.alerts) {
+      notify('rune', '룬을 다시 쓸 수 있을 때까지 ' + minute + '분 남았어요.', item,
+        { category: 'runeCooldown', evidence: { imageData: evidenceAround(image, reading?.box), sampledAt: now,
+          cooldown: { minute, remaining: state.remaining, reading } } });
+    }
+  } catch (error) { showCooldown('재사용 시간 읽기 오류 · ' + error.message); }
+}
 async function analyze(key,video,epoch){const item=config.items[key];if(!item.enabled)return;const capture=cropVideo(video,item.roi);const now=Date.now();let result;
  if(key==='rune'){if(item.mode==='legacy')return;result=await pool.call(key,{type:'detect-v15',...capture,context:{engine:'v15',frameId:'native:'+now,sampledAt:now,roi:capture.roi,sourceSize:capture.sourceSize}});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const active=result.result?.objects?.length>0;setRuneSource('precision',{active,text:active?'룬 발견':'정밀 미니맵 감시 중'});if(stable('rune-model',active)){lastRune=now;emit('rune','미니맵에서 룬이 감지됐어요.',item,{imageData:capture.imageData,sampledAt:now,runeBoxes:result.result.objects.map(o=>o.roiBox)});}else if(!active&&now-Math.max(lastRune,lastLegacyRune)>5000)gate.reset('rune');}
  if(key==='buff'){if(!item.groups.length){setStatus(key,'감시할 버프 그룹을 선택해주세요.');return;}result=await pool.call(key,{type:'process',imageData:capture.imageData,sourceSize:{width:capture.imageData.width,height:capture.imageData.height},activeGroups:item.groups,buffSlotInputMode:'croppedRoi',sampledAt:now});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const rows=result.bestByGroup||[];let found=0;for(const row of Array.isArray(rows)?rows:Object.values(rows)){if(!row.accepted||!item.groups.includes(row.group))continue;const seconds=row.countdown?.totalSeconds;if(!Number.isFinite(seconds))continue;found++;const id='buff:'+row.group,active=seconds<=item.lead;if(stable(id,active))emit(id,(BUFFS.find(x=>x.id===row.group)?.name||'버프')+' 종료까지 '+seconds+'초',item,{imageData:capture.imageData,sampledAt:now});if(!active)gate.reset(id);}setStatus(key,result.performance?.matcherModelStatus==='loading'?'버프 모델 준비 중':found+'개 버프 시간 인식 · 감시 중');}
  if(key==='exp'){result=await pool.call(key,{type:'process',sourceWidth:video.videoWidth,sourceHeight:video.videoHeight,barStrips:[],candidates:[{label:'manual',regionPixels:capture.roi,imageData:capture.imageData}],includePreview:false});if(epoch!==generation||!window.screenCaptureManager?.isStreaming)return;const state=exp.observe(result.reading,Date.now(),item.stall);const rest=expRest.observe(state,item.stall);showRest(rest.resting);if(!state.stalled)gate.reset('exp');else if(!rest.resting)emit('exp','경험치가 '+state.seconds+'초 동안 오르지 않았어요.',item,{imageData:capture.imageData,sampledAt:now});setStatus(key,rest.resting?'😴 휴식 중 · 오르면 풀려요':state.ready?'경험치 '+state.value+' · '+state.seconds+'초 유지'+(rest.count?' · 정체 '+rest.count+'/'+REST_AFTER+'번':''):'경험치 숫자 판독 대기 · 영역을 확인하세요');}
 }
-async function tick(){try{const manager=window.screenCaptureManager,video=manager?.videoEl;const live=manager?.isStreaming&&video?.readyState>=2;if(!live){if(streaming){generation++;pool.close();gate.reset();resetExperience();hits.clear();resetRuneSources();for(const key in LABELS)setStatus(key,config.items[key].enabled?'화면 공유 대기':'감시 꺼짐');}streaming=false;return;}streaming=true;const epoch=generation;for(const key of ['rune','buff','exp']){if(!config.items[key].enabled){setStatus(key,'감시 꺼짐');continue;}if(Date.now()<(errors.get(key)||0))continue;try{await analyze(key,video,epoch);}catch(error){errors.set(key,Date.now()+10000);setStatus(key,'감지 오류 · '+error.message);}if(epoch!==generation)break;}}finally{setTimeout(tick,500);}}
+async function tick(){try{const manager=window.screenCaptureManager,video=manager?.videoEl;const live=manager?.isStreaming&&video?.readyState>=2;if(!live){if(streaming){generation++;pool.close();gate.reset();resetExperience();hits.clear();resetRuneSources();resetCooldown();for(const key in LABELS)setStatus(key,config.items[key].enabled?'화면 공유 대기':'감시 꺼짐');}streaming=false;return;}streaming=true;checkRuneCooldown(video);const epoch=generation;for(const key of ['rune','buff','exp']){if(!config.items[key].enabled){setStatus(key,'감시 꺼짐');continue;}if(Date.now()<(errors.get(key)||0))continue;try{await analyze(key,video,epoch);}catch(error){errors.set(key,Date.now()+10000);setStatus(key,'감지 오류 · '+error.message);}if(epoch!==generation)break;}}finally{setTimeout(tick,500);}}
 const captureManager = window.screenCaptureManager;
 const popupRecording = bindPopupReview(document.getElementById('popup-recording'), captureManager,
   () => config.items.popup.enabled);
@@ -385,6 +418,7 @@ captureManager.stopCapture = () => {
   resetExperience();
   hits.clear();
   resetRuneSources();
+  resetCooldown();
   return originalStop();
 };
 window.addEventListener('pagehide', () => pool.close());

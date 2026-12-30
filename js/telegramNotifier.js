@@ -1,5 +1,6 @@
 const TELEGRAM_ALERT_TEMPLATES = {
   rune: { title: '💎 룬 발견', icon: '📍', action: '미니맵에서 룬 위치를 확인하세요.' },
+  runeCooldown: { title: '⏰ 룬 재사용 대기', icon: '⏳', action: '시간이 되면 룬을 다시 쓸 수 있어요.' },
   popup: { title: '🚨 거짓말 탐지기', icon: '🖥️', action: '게임 화면의 안내를 바로 확인하세요.' },
   buff: { title: '⏳ 버프 종료 임박', icon: '✨', action: '남은 시간과 재사용 가능 여부를 확인하세요.' },
   exp: { title: '📉 경험치 정체', icon: '📊', action: '사냥이 멈췄는지 게임 화면을 확인하세요.' },
@@ -74,6 +75,27 @@ async function attachPopupReview(form, target, evidence) {
     text, callback_data:'mt1:' + id + ':' + i + ':' + tag
   }));
   form.set('reply_markup',JSON.stringify({inline_keyboard:[buttons]}));
+}
+
+// 룬 재사용 시간 사진 아래에도 거탐 사진과 같은 방식의 분류 버튼을 붙인다. 사진의 숫자와 프로그램이 센 시간을 비교해 누른다.
+// 근거: [알린 분, 센 남은 시간(초), 화면에서 읽은 초(분만 보이면 분×60, 못 읽었으면 null), 자리 x, y]
+async function attachCooldownReview(form, target, { minute, remaining, reading }) {
+  const id = crypto.randomUUID().replaceAll('-', '').slice(0, 24);
+  const shown = reading ? reading.seconds ?? reading.minutes * 60 : null;
+  const row = [minute, Math.round(remaining / 1000), shown, reading?.box.x ?? null, reading?.box.y ?? null];
+  const clock = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  const read = !reading ? '지금은 숫자를 못 읽어 마지막 값에서 이어 셈'
+    : reading.seconds === undefined ? '화면에서 읽은 값 ' + reading.minutes + '분대' : '화면에서 읽은 값 ' + clock(reading.seconds);
+  const ask = target.relayUrl ? '사진의 숫자와 맞으면 [실제 거탐], 틀리면 [오탐]을 눌러 주세요.' : '사진의 숫자와 맞으면 [맞음], 틀리면 [오탐]을 눌러 주세요.';
+  const caption = form.get('caption').slice(0, 600) + '\n🔎 ' + read + ' · 센 시간 ' + clock(row[1]) + '\n' + ask;
+  const full = caption + '\n사건 ' + id + '\n감지 근거 2026-12-31.1\n' + JSON.stringify([row]);
+  form.set('caption', full);
+  if (target.relayUrl) { form.set('reviewId', id); return; }
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', encoder.encode(target.botToken), {name:'HMAC',hash:'SHA-256'}, false, ['sign']);
+  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode('mt1:' + target.chatId + ':' + full)));
+  const tag = Array.from(signature.slice(0, 12), x => x.toString(16).padStart(2, '0')).join('');
+  form.set('reply_markup', JSON.stringify({inline_keyboard:[['맞음', '오탐', '애매함'].map((text, i) => ({text, callback_data:'mt1:' + id + ':' + i + ':' + tag}))]}));
 }
 
 // 보고 봇 대화로 갈 사본을 중계 서버에 요청한다. 원래 알림과 무관하며 실패해도 조용히 넘어간다.
@@ -325,6 +347,9 @@ class TelegramNotifier {
         form.set('photo', photo, 'maple-detection.jpg');
         if (category === 'popup' && globalThis.crypto?.subtle) {
           await attachPopupReview(form, target, evidence);
+        }
+        if (category === 'runeCooldown' && evidence.cooldown && globalThis.crypto?.subtle) {
+          await attachCooldownReview(form, target, evidence.cooldown);
         }
         this.syncSavedConfig();
         if (!this.config.enabled || this.config.botToken !== (target.botToken || '') ||

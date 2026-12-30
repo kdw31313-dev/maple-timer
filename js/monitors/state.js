@@ -6,7 +6,7 @@ export function defaults() {
   return {
     version: 1,
     items: {
-      rune: { ...sound, enabled: true, sound: 'rune', mode: 'combined', roi: { x: .3, y: 8.3, w: 14.5, h: 13 } },
+      rune: { ...sound, enabled: true, sound: 'rune', mode: 'combined', cooldown: true, roi: { x: .3, y: 8.3, w: 14.5, h: 13 } },
       popup: { ...sound, enabled: true, sound: 'siren' },
       buff: { ...sound, enabled: false, lead: 20, roi: { x: 50, y: 0, w: 50, h: 35 }, groups: BUFFS.map(buff => buff.id) },
       exp: { ...sound, enabled: false, stall: 10, roi: { x: 25, y: 94, w: 50, h: 6 } },
