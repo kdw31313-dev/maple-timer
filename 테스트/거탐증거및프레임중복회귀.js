@@ -230,11 +230,9 @@ try {
       예약콜백();
       assert.equal(알림목록.length, 1, '실제 새 프레임이 제시되면 정적인 실제 팝업도 놓치지 않고 알려야 합니다.');
 
-      // 알림 뒤 스트림이 3초 넘게 멈춰 있어도 3초 반복 알림 타이머는 정상 동작해야 함
       가상시각 += 3000;
       예약콜백();
-      assert.equal(알림목록.length, 2, '정지 프레임 중에도 3초 반복 알림은 정상 동작해야 합니다.');
-      assert.equal(알림목록[1].options.repeat, true);
+      assert.equal(알림목록.length, 1, '소리 반복은 감지기 밖에서 처리합니다.');
     } finally {
       분석기.findPopupTemplateMatch = 원래탐색;
       분석기.verifyPopupTemplateMatch = 원래검증;
@@ -301,16 +299,12 @@ try {
     }
     assert.equal(알림목록.length, 1);
     assert.equal(분석기.popupState.popupEventActive, true, '알림 후 팝업 세션 잠금이 활성화되어야 합니다.');
-    assert.ok(분석기.popupState.repeatAlertUntil > 가상시각, '반복 알림 창이 설정되어야 합니다.');
 
     // 공유 중지 -> reset()
     분석기.reset();
     assert.equal(분석기.popupState.popupEventActive, false, 'reset 후 popupEventActive가 해제되어야 합니다.');
     assert.equal(분석기.popupState.popupEventStartedAt, 0);
     assert.equal(분석기.popupState.popupEventLastEvidenceAt, 0);
-    assert.equal(분석기.popupState.repeatAlertUntil, 0);
-    assert.equal(분석기.popupState.repeatAlertCount, 0);
-    assert.equal(분석기.popupState.repeatAlertType, '');
     assert.equal(분석기.popupState.lastAlertAt, 0);
     assert.equal(분석기.popupState.colorIndependentScanIndex, 0);
     assert.deepEqual(분석기.popupState.preAlertHistory, []);

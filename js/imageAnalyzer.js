@@ -58,9 +58,6 @@ class ImageAnalyzer {
       popupEventActive: false,
       popupEventStartedAt: 0,
       popupEventLastEvidenceAt: 0,
-      repeatAlertUntil: 0,
-      repeatAlertCount: 0,
-      repeatAlertType: '',
       colorIndependentScanIndex: 0,
       preAlertHistory: [],
       duplicateFramesSkipped: 0,
@@ -159,9 +156,6 @@ class ImageAnalyzer {
     this.popupState.popupEventActive = false;
     this.popupState.popupEventStartedAt = 0;
     this.popupState.popupEventLastEvidenceAt = 0;
-    this.popupState.repeatAlertUntil = 0;
-    this.popupState.repeatAlertCount = 0;
-    this.popupState.repeatAlertType = '';
     this.popupState.colorIndependentScanIndex = 0;
     this.popupState.preAlertHistory = [];
     this.popupState.duplicateFramesSkipped = 0;

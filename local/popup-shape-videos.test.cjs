@@ -19,15 +19,13 @@ for (const filename of recordings) {
     const [result] = JSON.parse(output);
     assert.ok(result.duration >= 19, '미니게임이 이어지는 영상 후반까지 재생해야 합니다.');
     // 녹화 첫 화면에 이미 안내창이 있다. 150ms 샘플링의 위상 차이는 허용한다.
-    const [first, repeat] = result.alerts;
-    assert.equal(result.alerts.length, 2, '영상 전체에서 최초 알림과 재알림이 한 번씩 발생해야 합니다.');
+    const [first] = result.alerts;
+    assert.equal(result.alerts.length, 1, '영상 전체에서 최초 감지는 한 번이어야 합니다.');
     for (const alert of result.alerts) {
       assert.equal(alert.category, 'popup');
       assert.match(alert.message, /도형 선택형 거짓말 탐지기/);
     }
     assert.ok(first.time <= 1, `최초 감지가 늦습니다: ${first.time}초`);
-    const interval = repeat.time - first.time;
-    assert.ok(Math.abs(interval - 3) <= 0.3, `재알림 간격이 예상 범위를 벗어났습니다: ${interval}초`);
-    t.diagnostic(`최초 ${first.time}초, 재알림 ${repeat.time}초`);
+    t.diagnostic(`최초 ${first.time}초`);
   });
 }

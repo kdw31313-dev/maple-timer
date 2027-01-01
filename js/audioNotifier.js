@@ -164,6 +164,7 @@ class AudioNotifier {
         this.playNote(masterGain, 1046.50, now + 0.24, 0.35, 'triangle');
         break;
     }
+    return () => masterGain.disconnect();
   }
 
   playNote(masterGain, freq, startTime, duration, type = 'sine') {

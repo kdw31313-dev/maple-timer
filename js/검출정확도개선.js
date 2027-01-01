@@ -29,8 +29,6 @@
   };
   const POPUP_PHRASE_OVERRIDE_MS = 8000;
   const POPUP_MAX_COOLDOWN_MS = 3000;
-  const POPUP_REPEAT_ALERT_COUNT = 2;
-  const POPUP_REPEAT_WINDOW_MS = POPUP_MAX_COOLDOWN_MS * (POPUP_REPEAT_ALERT_COUNT - 1) + 600;
   const POPUP_EVENT_CLEAR_MS = 15000;
   const POPUP_EVENT_MAX_MS = 120000;
   const POPUP_STATUS_CLEAR_MISSES = 6;
@@ -641,14 +639,11 @@
     if (!Array.isArray(state.preAlertHistory)) state.preAlertHistory = [];
     if (!Number.isFinite(state.duplicateFramesSkipped)) state.duplicateFramesSkipped = 0;
     if (!Number.isFinite(state.lastAlertAt)) state.lastAlertAt = 0;
-    if (!Number.isFinite(state.repeatAlertUntil)) state.repeatAlertUntil = 0;
-    if (!Number.isFinite(state.repeatAlertCount)) state.repeatAlertCount = 0;
     if (typeof state.popupEventActive !== 'boolean') state.popupEventActive = false;
     if (!Number.isFinite(state.popupEventStartedAt)) state.popupEventStartedAt = 0;
     if (!Number.isFinite(state.popupEventLastEvidenceAt)) state.popupEventLastEvidenceAt = 0;
     const popupEventExpired = state.popupEventActive && (
-      (state.repeatAlertCount >= POPUP_REPEAT_ALERT_COUNT
-        && state.popupEventLastEvidenceAt > 0
+      (state.popupEventLastEvidenceAt > 0
         && now - state.popupEventLastEvidenceAt >= POPUP_EVENT_CLEAR_MS)
       || (state.popupEventStartedAt > 0
         && now - state.popupEventStartedAt >= POPUP_EVENT_MAX_MS)
@@ -657,34 +652,14 @@
       state.popupEventActive = false;
       state.popupEventStartedAt = 0;
       state.popupEventLastEvidenceAt = 0;
-      state.repeatAlertUntil = 0;
-      state.repeatAlertCount = 0;
-      state.repeatAlertType = '';
       clearPopupCooldown(this, state);
     }
-    const repeatAlertDue = state.repeatAlertUntil >= now
-      && state.repeatAlertCount > 0
-      && state.repeatAlertCount < POPUP_REPEAT_ALERT_COUNT
-      && state.lastAlertAt > 0
-      && now - state.lastAlertAt >= POPUP_MAX_COOLDOWN_MS;
-    if (repeatAlertDue) {
-      // 최초 확정 뒤에는 전투 이펙트가 안내를 잠깐 가려도 3초 간격으로
-      // 두 번까지 알린다. 10초 안에 풀어야 하는 상황에서 첫 소리를
-      // 놓쳐도 다시 들을 수 있게 하되, 절대시간 창이 지나면 반드시 끝낸다.
-      const repeatType = state.repeatAlertType || state.lastDetectedSubtype || '거짓말 탐지기';
-      clearPopupCooldown(this, state, true);
-      state.lastAlertAt = now;
-      state.repeatAlertCount++;
-      this.triggerPopupStructureAlert(repeatType, { telegram: false, repeat: true });
-    } else if (state.cooldownActive
+    if (state.cooldownActive
       && (!state.lastAlertAt || now - state.lastAlertAt >= POPUP_MAX_COOLDOWN_MS)) {
       // 다른 전투 이펙트가 계속 후보로 잡혀도 재알림 제한이 영구 연장되지 않는다.
       clearPopupCooldown(this, state);
     }
-    if (state.repeatAlertUntil && now > state.repeatAlertUntil) {
-      state.repeatAlertUntil = 0;
-    }
-    // 정지·중복 제시 프레임은 쿨다운/반복알림 타이머만 진행하고 연속 감지 횟수에는
+    // 정지·중복 제시 프레임은 쿨다운만 진행하고 연속 감지 횟수에는
     // 누적하지 않아, 저프레임 구간에서 단일 프레임 오탐이 2~3회 연속으로 오인되는 것을 막는다.
     const frameMeta = imageData.frameMeta;
     const presentedKey = Number.isFinite(frameMeta?.presentedFrames)
@@ -885,9 +860,6 @@
         const alertType = match.detectedType || match.type;
         state.lastAlertAt = now;
         state.cooldownTrackMatch = copyMatch(match);
-        state.repeatAlertUntil = now + POPUP_REPEAT_WINDOW_MS;
-        state.repeatAlertCount = 1;
-        state.repeatAlertType = alertType;
         state.popupEventActive = true;
         state.popupEventPhrase = isPhrase;
         state.popupEventStartedAt = now;
@@ -1230,9 +1202,6 @@
     this.popupState.popupEventPhrase = false;
     this.popupState.popupEventStartedAt = 0;
     this.popupState.popupEventLastEvidenceAt = 0;
-    this.popupState.repeatAlertUntil = 0;
-    this.popupState.repeatAlertCount = 0;
-    this.popupState.repeatAlertType = '';
     this.popupState.colorIndependentScanIndex = 0;
     this.popupState.preAlertHistory = [];
     this.popupState.duplicateFramesSkipped = 0;

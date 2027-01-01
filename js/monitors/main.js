@@ -158,11 +158,12 @@ function play(item, key) {
     const audio = new Audio(url);
     audio.volume = volume;
     audio.play().catch(() => setStatus(key, '소리 듣기를 눌러 재생을 허용해주세요.'));
+    return () => audio.pause();
   } else {
     const notifier = window.audioNotifier;
     const saved = notifier.volume;
     notifier.volume = volume;
-    try { notifier.playSoundPreset(item.sound); }
+    try { return notifier.playSoundPreset(item.sound); }
     finally { notifier.volume = saved; }
   }
 }
@@ -178,9 +179,37 @@ function notify(key, message, item, options) {
         }))
       : notifier?.report({ ok: false, skipped: true, message: LABELS[key] + ' 텔레그램 알림이 꺼져 있습니다.' });
   }
-  play(item, key);
+  if (key === 'popup' && !options?.test) startPopupAlarm(item);
+  else play(item, key);
   window.audioNotifier.presentAlert(message);
   return delivery;
+}
+
+// Keep the alarm independent of frame delivery and the detector's event lock.
+let popupInterval, silencePopup;
+const acknowledge = window.document?.getElementById('popup-ack');
+acknowledge?.addEventListener('click', stopPopupAlarm);
+
+function stopPopupAlarm() {
+  if (popupInterval != null) clearInterval(popupInterval);
+  popupInterval = null;
+  silencePopup?.();
+  silencePopup = null;
+  if (acknowledge) acknowledge.hidden = true;
+}
+
+function startPopupAlarm(item) {
+  stopPopupAlarm();
+  if (acknowledge) acknowledge.hidden = false;
+  const ring = () => {
+    const current = config.items.popup;
+    if (!current.enabled || !captureManager.isStreaming) return stopPopupAlarm();
+    silencePopup?.();
+    silencePopup = play(current, 'popup');
+  };
+  if (!acknowledge) return play(item, 'popup');
+  silencePopup = play(item, 'popup');
+  popupInterval = setInterval(ring, 1000);
 }
 
 function emit(id, text, item, evidence) {
@@ -197,6 +226,7 @@ function stable(id, active) {
 }
 
 function synchronize() {
+  if (!config.items.popup.enabled) stopPopupAlarm();
   const rune = config.items.rune;
   document.getElementById('toggle-rune-detection').checked = rune.enabled && rune.mode !== 'precision';
   document.getElementById('toggle-popup-detection').checked = config.items.popup.enabled;
@@ -402,7 +432,6 @@ window.audioNotifier.notify = (message, category, options) => {
       options = {...options, evidence:{...(evidence || options?.evidence), countdown}};
     }
     notify('popup', message, popup, options);
-    setTimeout(() => { if (popup.enabled && captureManager.isStreaming) play(popup, 'popup'); }, 400);
   } else {
     return originalNotify(message, category, options);
   }
@@ -410,6 +439,7 @@ window.audioNotifier.notify = (message, category, options) => {
 
 const originalStop = captureManager.stopCapture.bind(captureManager);
 captureManager.stopCapture = () => {
+  stopPopupAlarm();
   popupRecording.stop();
   window.popupCountdown?.stop();
   generation++;

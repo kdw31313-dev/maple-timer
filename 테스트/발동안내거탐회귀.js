@@ -442,8 +442,8 @@ try {
   사건분리분석기.processPopupStructureFrame(노랑화면);
   assert.equal(
     알림.length,
-    사건분리전 + 2,
-    '같은 거탐 과정이 남아 있으면 3초 뒤 다시 알려야 합니다.'
+    사건분리전 + 1,
+    '같은 사건은 감지기가 중복 통보하지 않습니다.'
   );
 
   const 전투변형분석기 = new global.imageAnalyzer.constructor();
@@ -495,8 +495,8 @@ try {
   반복알림분석기.processPopupStructureFrame(노랑화면);
   assert.equal(
     알림.length,
-    반복알림전 + 2,
-    '실제 거탐을 한 번 확정하면 화면이 가려져도 3초 간격으로 총 2회 알려야 합니다.'
+    반복알림전 + 1,
+    '감지기는 사건을 한 번만 알려야 합니다.'
   );
   const 반복알림목록 = 알림.slice(반복알림전);
   assert.notEqual(
@@ -504,19 +504,14 @@ try {
     false,
     '최초 확정 알림은 텔레그램 사진을 보내야 합니다.'
   );
-  assert.equal(
-    반복알림목록[1].options.telegram,
-    false,
-    '같은 사건의 두 번째 소리는 텔레그램 사진을 다시 보내면 안 됩니다.'
-  );
   for (let count = 0; count < 3; count++) {
     가상시각 += 3000;
     반복알림분석기.processPopupStructureFrame(노랑화면);
   }
   assert.equal(
     알림.length,
-    반복알림전 + 2,
-    '같은 거탐 후보가 계속 보여도 두 번을 넘겨 알리면 안 됩니다.'
+    반복알림전 + 1,
+    '같은 거탐 후보가 계속 보여도 중복으로 알리면 안 됩니다.'
   );
   for (let count = 0; count < 5; count++) {
     가상시각 += 3000;
@@ -530,11 +525,11 @@ try {
   반복알림분석기.processPopupStructureFrame(연속이동화면);
   assert.equal(
     알림.length,
-    반복알림전 + 3,
+    반복알림전 + 2,
     '거탐 근거가 15초 동안 사라진 뒤 새 거탐이 확정되면 다시 알려야 합니다.'
   );
   assert.notEqual(
-    알림[반복알림전 + 2].options.telegram,
+    알림[반복알림전 + 1].options.telegram,
     false,
     '새 거탐의 최초 확정에서는 텔레그램 사진을 다시 보내야 합니다.'
   );
@@ -643,4 +638,4 @@ const 실제알림기 = global.audioNotifier;
 assert.equal(텔레그램전송.length, 1, '알람은 두 번 울려도 텔레그램은 최초 한 번만 보내야 합니다.');
 global.audioNotifier = 분석알림모형;
 
-console.log('✅ 발동 안내 거탐 회귀 통과: 강한 글자형 2프레임·일반형 3프레임 양성, 순간 전투변형 음성, 2회 알림·텔레그램 1회');
+console.log('✅ 발동 안내 거탐 회귀 통과: 강한 글자형 2프레임·일반형 3프레임 양성, 순간 전투변형 음성, 사건당 감지·텔레그램 1회');
