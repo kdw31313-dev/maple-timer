@@ -14,11 +14,15 @@ function resize(src,width,height,box={x:0,y:0,w:1,h:1}) {
   return {data,width,height};
 }
 async function replay(file) {
-  const video=spawn('ffmpeg',['-loglevel','error','-i',path.join(dir,file),'-vf','fps='+fps+',scale=1280:720','-pix_fmt','rgba','-f','rawvideo','-'],{stdio:['ignore','pipe','inherit']});
+  // The four reference videos are 60 fps. Select actual source frames;
+  // do not interpolate, round timestamps backwards or seek past a choice.
+  if(!Number.isInteger(60/fps) || fps<=0) throw Error('Use a positive divisor of 60');
+  const filter='select=not(mod(n\\,'+(60/fps)+')),scale=1280:720';
+  const video=spawn('ffmpeg',['-loglevel','error','-i',path.join(dir,file),'-vf',filter,'-fps_mode','passthrough','-pix_fmt','rgba','-f','rawvideo','-'],{stdio:['ignore','pipe','inherit']});
   const done=new Promise((resolve,reject)=>{video.on('error',reject);video.on('close',code=>code?reject(Error('ffmpeg '+code)):resolve());});
   const frame=Buffer.alloc(1280*720*4);
   let n=0,fill=0,box,last,first,missing=0;
-  const events=[],session=new Session((stage,slot,round,time)=>events.push({stage,round,slot,time:time/1000}));
+  const events=[],session=new Session((stage,slot,round,time)=>events.push({stage,round,slot,time:time/1000,...(stage==='choice'?session.decision:{})}));
   for await(const chunk of video.stdout) {
     for(let offset=0;offset<chunk.length;) {
       const bytes=chunk.copy(frame,fill,offset);

@@ -1,7 +1,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),vm=require('node:vm');
-const {Session,phase,locate,oddFace,caption,possibleHeader}=require('../js/violetta.js');
+const {trajectory,bowPeaks,Session,phase,locate,oddFace,caption,possibleHeader}=require('../js/violetta.js');
 const slots=[65,162,259,356];
 function scene(stage,targets=[]) {
   const data=new Uint8ClampedArray(420*300*4);
@@ -110,4 +110,60 @@ test('브라우저 프레임 처리에서 선택 알림과 공개 알림을 분�
   api.stop();
   read('intro',4);
   assert.equal(status.hidden,true);
+});
+
+// Relative motion only. No video ID, cursor, response history or reveal.
+function crossing(mirror=false) {
+  const frames=[];
+  for(let t=0;t<=4000;t+=100) {
+    const p=[];
+    if(t%500<200) {
+      const f=Math.min(1,Math.max(0,(t-500)/3000));
+      const depth=Math.min(1,t/500,(4000-t)/500);
+      for(let i=0;i<4;i++) {
+        if(i===0 && t>=2000 && t<=2100) continue;
+        const x=slots[i]+(slots[3-i]-slots[i])*f;
+        p.push({x:mirror?421-x:x,y:166+[-29,-10,10,29][i]*depth,s:48});
+      }
+    }
+    frames.push({t,p});
+  }
+  return frames;
+}
+
+test('리본 명암 차로 조명색이 다른 네 개체를 찾는다',()=>{
+  const image=scene('mix');
+  for(let y=90;y<225;y++) for(let x=20;x<402;x++) {
+    const i=slots.findIndex(cx=>Math.abs(cx-x)<43);
+    if(i<0) continue;
+    const bow=Math.abs(slots[i]-x)<18 && Math.abs(y-166)<8;
+    image.data.set([155,72+i*24+(bow?59:0),160-i*12,255],(y*420+x)*4);
+  }
+  const peaks=bowPeaks(image);
+  for(const x of slots) assert.ok(peaks.some(p=>Math.abs(p.x-x)<8 && Math.abs(p.y-166)<6));
+});
+
+test('교차 시 한 차례 사라진 목표를 다시 연결하고 좌우 반전도 처리한다',()=>{
+  for(const mirror of [false,true]) {
+    const result=trajectory(crossing(mirror),4100,mirror?4:1);
+    assert.equal(result.slot,mirror?1:4,JSON.stringify(result));
+  }
+});
+test('영상 공백과 출발 개체 미확인, 부족한 관측은 번호를 보류한다',()=>{
+  const frames=crossing();
+  assert.equal(trajectory(frames.filter(f=>f.t<1200||f.t>1700),4100,1).slot,null);
+  assert.equal(trajectory(frames,4100,null).reason,'identity');
+  assert.equal(trajectory(frames.slice(-8),4100,1).reason,'coverage');
+});
+test('첫 선택 프레임에서 바로 확정하고 이후 입력·공개로 과거 선택을 수정하지 않는다',()=>{
+  const events=[];
+  const session=new Session((...event)=>events.push(event));
+  session.target=1;
+  session.motion=crossing();
+  session.step(scene('choice'),4100);
+  assert.deepEqual(events,[['choice',4,1,4100]]);
+  session.step(scene('choice'),4200);
+  for(let t=4300;t<4800;t+=67) session.step(scene('final',[2]),t);
+  assert.deepEqual(events[0],['choice',4,1,4100]);
+  assert.equal(events.length,2);
 });

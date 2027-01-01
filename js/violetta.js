@@ -51,7 +51,7 @@
     return n;
   }
 
-  function phase(frame) {
+  function phase(frame,tracking=false) {
     if(count(frame,30,25,360,27,header)<5400) return null;
     const cyan=slots.filter(x=>count(frame,x-36,250,72,26,teal)>760).length;
     const inactive=slots.filter(x=>count(frame,x-36,250,72,26,gray)>700).length;
@@ -66,7 +66,10 @@
     if(gold>32 && results && count(frame,170,87,80,12,(r,g,b)=>r>160&&g<80)<20) return 'final';
     if(reveal>45 && gold<25) return 'final';
     if(gold>45 && floor>4100) return 'intro';
-    if(floor<4050 && slots.every(x=>count(frame,x-12,212,24,22,white)>70)) return 'mix';
+    // A near sprite can cover one pool of light. Keep the same crop when
+    // the trimmed header, inactive buttons and three other cones persist.
+    const cones=slots.filter(x=>count(frame,x-12,212,24,22,white)>70).length;
+    if(floor<4050 && (cones===4 || (tracking && cones===3))) return 'mix';
     return null;
   }
 
@@ -125,37 +128,184 @@
     return best>=5 && scores.every((v,i)=>i===index || v<=best-3) ? index+1 : null;
   }
 
-  // Track local vertical edges (less sensitive to changing cone colours).
-  // Once identities can have crossed, only a fresh face observation can relock.
-  function edges(frame) {
-    const a=new Int16Array(210*150), d=frame.data;
-    for(let y=92;y<226;y+=2) for(let x=10;x<410;x+=2) {
-      const i=(y*420+x)*4;
-      a[(y*210+x)/2]=d[i+3360]+d[i+3361]-d[i-3360]-d[i-3359];
-    }
-    return a;
-  }
-  function follow(track,prev,next) {
-    const px=Math.round(track.x+track.dx), py=Math.round(track.y+track.dy);
-    let best=Infinity, second=Infinity, found;
-    const costs=[];
-    for(let y=Math.max(61,py-6);y<=Math.min(98,py+6);y++)
-      for(let x=Math.max(18,px-10);x<=Math.min(191,px+10);x++) {
-        let cost=0;
-        for(let j=-12;j<=12;j+=2) for(let i=-12;i<=12;i+=2) {
-          cost+=Math.min(100,Math.abs(prev[(track.y+j)*210+track.x+i]-next[(y+j)*210+x+i]));
-        }
-        costs.push({x,y,cost});
-        if(cost<best){best=cost;found={x,y};}
+  // The cones strongly affect luminance. The yellow bow against the purple cap
+  // has a local G-B maximum even in the shadows. Sample at half scale and use
+  // a summed-area table for the three stacked rectangles at each location.
+  function bowPeaks({ data: d }) {
+    const w = 211,
+      a = new Int32Array(w * 123);
+    for (let y = 38; y < 122; y++) {
+      let sum = 0;
+      for (let x = 0; x < 210; x++) {
+        const i = (y * 420 + x) * 8;
+        sum += d[i + 1] - d[i + 2];
+        const j = (y + 1) * w + x + 1;
+        a[j] = sum + a[j - w];
       }
-    if(!found) return null;
-    for(const c of costs) if(Math.abs(found.x-c.x)>5) second=Math.min(second,c.cost);
-    if(best>5000 || second<best*1.08) return null;
-    return {...found,dx:found.x-track.x,dy:found.y-track.y};
+    }
+    const rect = (x, y, r, h) =>
+      a[(y + h) * w + x + r] - a[(y + h) * w + x - r] - a[y * w + x + r] + a[y * w + x - r];
+    const peaks = [];
+    for (let y = 57; y <= 105; y++) {
+      const r = Math.round(8 + (y - 83) * 0.1),
+        h = Math.round(r * 0.85);
+      for (let x = 18; x <= 191; x++) {
+        const v = y - (h >> 1);
+        const m = rect(x, v, r, h);
+        const above = m - rect(x, v - h, r, h),
+          below = m - rect(x, v + h, r, h);
+        const s = (above * 0.7 + below * 0.3) / (2 * r * h);
+        if (s > 19 && above > 0 && below > 0) peaks.push({ x: x * 2, y: y * 2, s });
+      }
+    }
+    peaks.sort((a, b) => b.s - a.s);
+    const out = [];
+    for (let p of peaks) {
+      if (out.every((q) => Math.abs(p.x - q.x) > 45 || Math.abs(p.y - q.y) > 35)) out.push(p);
+      if (out.length === 8) break;
+    }
+    return out;
+  }
+
+  // A turn shows the bow in several consecutive frames. Merge each burst so
+  // that the left/right offsets of the rotating sprite don't become velocity.
+  function turns(frames) {
+    const groups = [];
+    for (const { t, p } of frames) {
+      if (p.length < 2 || p[0].s < 36 || p[1].s < 27) continue;
+      let g = groups.at(-1);
+      if (!g || t - g.end > 150 || t - g.t > 300) groups.push((g = { t, pts: [], n: 0 }));
+      g.end = t;
+      g.n++;
+      for (const { x, y, s } of p) {
+        const match = g.pts.find((q) => q.last !== t && Math.abs(q.x - x) < 42 && Math.abs(q.y - y) < 22);
+        if (!match) g.pts.push({ x, y, s, n: 1, last: t });
+        else {
+          match.n++;
+          match.last = t;
+          match.x += (x - match.x) / match.n;
+          match.y += (y - match.y) / match.n;
+          match.s += (s - match.s) / match.n;
+        }
+      }
+    }
+    return groups
+      .map((g) => ({
+        t: (g.t + g.end) / 2,
+        p: g.pts
+          .filter((o) => o.n >= g.n * 0.45 && o.s >= 21)
+          .sort((a, b) => b.n - a.n || b.s - a.s)
+          .slice(0, 4)
+          .sort((a, b) => a.x - b.x),
+      }))
+      .filter((g) => g.p.length >= 2);
+  }
+
+  function permutations(items) {
+    return items.length
+      ? items.flatMap((i, k) => permutations(items.filter((j) => j !== i)).map((p) => [i, ...p]))
+      : [[]];
+  }
+  const orders = permutations([0, 1, 2, 3]);
+
+  // Keep competing one-to-one assignments through crossings. Empty observations
+  // leave that track at its last known timestamp. Reacquisition uses elapsed
+  // time, horizontal velocity and depth (screen y), not left-to-right order.
+  function trajectory(frames, end, target) {
+    const groups = turns(frames);
+    // Ignore isolated READY/START effects well before the periodic rotations.
+    if (groups.length > 1 && groups[1].t - groups[0].t > 1200) groups.shift();
+    const fail = (reason) => ({ slot: null, reason });
+    if (!target) return fail('identity');
+    if (groups.length < 5 || groups.length > 18 || end - groups[0].t < 1600 || end - groups.at(-1).t > 650)
+      return fail('coverage');
+    const begin = groups[0].t;
+    if (
+      groups.some((g, i) => i && g.t - groups[i - 1].t > 1100) ||
+      frames.some((f, i) => i && f.t >= begin && f.t - frames[i - 1].t > 225) ||
+      end - frames.at(-1).t > 225
+    )
+      return fail('gap');
+    let beam = [{ tracks: slots.map((x) => ({ x, y: 166, t: begin - 450, v: 0, miss: 0 })), cost: 0 }];
+    for (let gi = 0; gi <= groups.length; gi++) {
+      // The enabled buttons mark the four possible destinations. No data after
+      // the first choice frame is used. Allow a short deceleration at the slots.
+      const terminal = gi === groups.length;
+      const { p, t } = terminal ? { p: slots.map((x) => ({ x, y: 166 })), t: end } : groups[gi];
+      const next = [];
+      for (const path of beam) {
+        const trans = path.tracks.map((tr) =>
+          [0, 1, 2, 3].map((j) => {
+            const o = p[j];
+            // At the edges a sprite can move partially behind a curtain.
+            if (!o)
+              return {
+                cost: tr.miss && tr.x > 90 && tr.x < 330 ? 2 : 0,
+                track: { ...tr, miss: tr.miss + 1 },
+              };
+            const dt = Math.max(0.24, (t - tr.t) / 1000 + (terminal ? 0.2 : 0));
+            const dx = o.x - tr.x,
+              dy = o.y - tr.y;
+            const v = dx / dt;
+            const xErr = dx - tr.v * Math.min(dt, 1.1);
+            // Depth diverges on departure, stays fairly level during travel,
+            // and converges again as the four sprites settle.
+            const yWeight = terminal ? 0 : gi === 0 || t - begin < 650 || end - t < 650 ? 1 : 4;
+            // Reversals of meaningful speed are unlikely during an occlusion.
+            const reverse = tr.v * v < 0 ? Math.min(Math.abs(tr.v), Math.abs(v)) : 0;
+            const cost =
+              (tr.miss && !terminal ? (dy / 8) ** 2 : 0) +
+              (reverse / 32) ** 2 +
+              (xErr / (15 + dt * 43)) ** 2 +
+              ((yWeight * dy) / 22) ** 2 +
+              (dx / (dt * 260)) ** 2;
+            // A highlight can occupy the fourth peak while two bows overlap.
+            // Treat an impossible jump as clutter and keep the predicted path.
+            if (!terminal && cost > 12) return { cost: 12, track: { ...tr, miss: tr.miss + 1 } };
+            return { cost, track: { x: o.x, y: o.y, t, v: gi === 0 ? 0 : 0.8 * v + 0.2 * tr.v, miss: 0 } };
+          }),
+        );
+        for (const perm of orders) {
+          if (p.length === 2 && perm.indexOf(2) > perm.indexOf(3)) continue;
+          const tracks = perm.map((j, i) => trans[i][j].track);
+          const cost = path.cost + perm.reduce((a, j, i) => a + trans[i][j].cost, 0);
+          next.push({
+            tracks,
+            cost,
+            perm,
+            hasEndpoint: !terminal || path.tracks.every((tr) => end - tr.t <= 850),
+          });
+        }
+      }
+      next.sort((a, b) => a.cost - b.cost);
+      if (terminal) {
+        const best = next[0],
+          winner = best.perm[target - 1];
+        const runner = next.find((path) => path.perm[target - 1] !== winner);
+        const margin = runner.cost - best.cost;
+        const residual = best.cost / groups.length;
+        // Reject both a globally poor fit and a near tie on the target,
+        // even when the most likely permutation itself is unique.
+        // A destination inferred entirely from missing observations is unsafe.
+        const observed = best.hasEndpoint;
+        const reason = !observed ? 'endpoint' : residual > 7 ? 'fit' : margin < 2 ? 'ambiguous' : null;
+        return { slot: reason ? null : winner + 1, margin, residual, reason, turns: groups.length };
+      }
+      // Bound memory while retaining alternatives for each assignment.
+      const seen = new Map();
+      beam = [];
+      for (const path of next) {
+        const k = path.perm;
+        if ((seen.get(k) || 0) >= 3) continue;
+        seen.set(k, (seen.get(k) || 0) + 1);
+        beam.push(path);
+        if (beam.length >= 48) break;
+      }
+    }
   }
 
   class Session {
-    constructor(send) { this.send=send; this.window=0; this.faces=[]; }
+    constructor(send) { this.send=send; this.window=0; this.motion=[]; this.faces=[]; }
     finish(time) {
       if(this.revealAt!=null && !this.finalSent) {
         this.finalSent=true;
@@ -163,14 +313,19 @@
       }
     }
     step(frame,time) {
-      const stage=phase(frame);
+      const stage=phase(frame,this.stage==='mix');
+      // A cone can darken enough to fail the stage test during a crossing.
+      // Retain only the peaks, never the image or any chosen answer.
+      if((stage==='mix' || (!stage && this.stage==='mix')) && this.target) {
+        this.motion.push({t:time,p:bowPeaks(frame)});
+        if(this.motion.length>240) this.motion.shift();
+      }
       if(!stage) {
         if(time-this.last>3500) this.finish(time);
         return;
       }
       const gap=time-this.last;
       if(this.finalSent && stage!=='final') return;
-      if(stage==='choice' && this.stageBefore!=='mix' && this.stageBefore!=='choice') this.tracks=null;
       if(gap>150) this.faces=[];
       this.last=time;
       if(stage!==this.stage) { this.faces=[]; this.stage=stage; }
@@ -181,22 +336,10 @@
         if(stage==='final' && this.finalSlot) this.slot=this.finalSlot;
         if(stage==='intro' && this.target) this.slot=this.target;
         if(stage==='intro' && this.slot) this.target=this.slot;
-        this.tracks=null;
-      } else {
-        const next=this.tracks || this.stageBefore==='intro' ? edges(frame) : null;
-        if(stage==='mix' && !this.window && this.target && !this.tracks && this.stageBefore==='intro' && gap<200) {
-          this.tracks=slots.map(x=>({x:Math.floor(x/2),y:83,dx:0,dy:0}));
-        } else if(this.tracks) {
-          const tracks=this.tracks.map(t=>follow(t,this.prev,next));
-          const target=tracks[this.target-1];
-          this.tracks=!target || gap>150 || tracks.some(t=>!t || (t!==target && Math.abs(t.x-target.x)<30)) ? null : tracks;
-        }
-        this.prev=next;
-        const pos=this.tracks?.[this.target-1];
-        const index=pos ? slots.findIndex(x=>Math.abs(x-pos.x*2)<29) : -1;
-        this.slot=index<0 ? null : index+1;
+        this.motion=[];
+      } else if(stage==='mix') {
+        this.slot=null;
       }
-      this.stageBefore=stage;
       // Do not reopen a window for a single dropped/grey button frame.
       if(stage==='mix') {
         this.mixAt ??= time;
@@ -205,6 +348,9 @@
       if(stage==='choice') {
         if(!this.inChoice) {
           this.inChoice=true;
+          this.decision=trajectory(this.motion,time,this.target);
+          this.slot=this.target=this.decision.slot;
+          this.motion=[];
           this.send('choice',this.slot,++this.window,time);
         }
       }
@@ -224,7 +370,7 @@
     return '🎯 화장한 비올레타: '+label+' '+(slot ? slot+'번' : '판단 어려움');
   }
   if(typeof module!=='undefined') {
-    module.exports={possibleHeader,locate,phase,oddFace,Session,caption};
+    module.exports={trajectory,bowPeaks,possibleHeader,locate,phase,oddFace,Session,caption};
     return;
   }
 
