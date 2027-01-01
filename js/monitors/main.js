@@ -226,7 +226,10 @@ function stable(id, active) {
 }
 
 function synchronize() {
-  if (!config.items.popup.enabled) stopPopupAlarm();
+  if (!config.items.popup.enabled) {
+    stopPopupAlarm();
+    window.violetta?.stop();
+  }
   const rune = config.items.rune;
   document.getElementById('toggle-rune-detection').checked = rune.enabled && rune.mode !== 'precision';
   document.getElementById('toggle-popup-detection').checked = config.items.popup.enabled;
@@ -437,9 +440,15 @@ window.audioNotifier.notify = (message, category, options) => {
   }
 };
 
+if (window.violetta) window.violetta.send = text => {
+  const popup = config.items.popup;
+  if (popup.enabled && popup.telegram && captureManager.isStreaming) window.telegramNotifier?.send(text);
+};
+
 const originalStop = captureManager.stopCapture.bind(captureManager);
 captureManager.stopCapture = () => {
   stopPopupAlarm();
+  window.violetta?.stop();
   popupRecording.stop();
   window.popupCountdown?.stop();
   generation++;

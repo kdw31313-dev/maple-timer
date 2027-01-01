@@ -1,0 +1,113 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),vm=require('node:vm');
+const {Session,phase,locate,oddFace,caption,possibleHeader}=require('../js/violetta.js');
+const slots=[65,162,259,356];
+function scene(stage,targets=[]) {
+  const data=new Uint8ClampedArray(420*300*4);
+  const fill=(x,y,w,h,r,g,b)=>{
+    for(let j=y;j<y+h;j++) for(let i=x;i<x+w;i++) data.set([r,g,b,255],4*(j*420+i));
+  };
+  fill(14,20,394,38,240,240,240);
+  fill(14,25,394,29,8,59,84);
+  if(stage!=='mix') fill(stage==='final'?255:122,34,44,8,210,165,25);
+  for(const x of slots) {
+    fill(x-41,248,82,32,...(stage==='choice'?[20,178,190]:[103,104,103]));
+    fill(x-14,211,28,25,210,211,214);
+  }
+  if(['intro','final'].includes(stage)) fill(18,205,382,33,240,240,240);
+  for(const slot of targets) {
+    const x=slots[slot-1];
+    fill(x-28,155,40,30,252,226,177);
+    for(const u of [x-20,x-4]) fill(u,163,5,6,49,70,110);
+  }
+  return {data,width:420,height:300};
+}
+
+test('비올레타 헤더·버튼·공개 단계와 유일한 눈 쌍을 구분한다',()=>{
+  for(const stage of ['intro','mix','choice','final']) assert.equal(phase(scene(stage)),stage);
+  for(let i=1;i<=4;i++) assert.equal(oddFace(scene('intro',[i])),i);
+  assert.equal(oddFace(scene('intro',[1,3])),null);
+  assert.equal(oddFace(scene('final')),null);
+  const blank=scene('mix');blank.data.fill(0);
+  assert.equal(phase(blank),null);
+  assert.equal(locate(blank),undefined);
+});
+test('이동·축소된 팝업의 상대 좌표를 찾는다',()=>{
+  const source=scene('intro',[4]);
+  for(const scale of [.3,.5,1]) {
+    const width=640,height=400,data=new Uint8Array(width*height*4);
+    for(let y=0;y<300*scale;y++) for(let x=0;x<420*scale;x++) {
+      const p=4*(Math.floor(y/scale)*420+Math.floor(x/scale));
+      data.set(source.data.subarray(p,p+4),4*((y+50)*width+x+112));
+    }
+    const preview={width,height,data};
+    assert.ok(possibleHeader(preview));
+    const box=locate(preview);
+    assert.ok(Math.abs(box.x*width-112)<3);
+    assert.ok(Math.abs(box.w*width-420*scale)<3);
+  }
+});
+test('선택 창마다 한 번, 프레임 단절 시 보류, 공개는 다시 확인하고 한 번만 보낸다',()=>{
+  const messages=[];
+  const session=new Session((...args)=>messages.push(caption(...args)));
+  const intro=scene('intro',[2]),mix=scene('mix'),choice=scene('choice'),final=scene('final',[4]);
+  for(const t of [0,67,134]) session.step(intro,t);
+  assert.equal(session.slot,2);
+  session.step(mix,201);
+  for(const t of [801,868,935]) session.step(choice,t);
+  session.step(mix,1220);
+  session.step(choice,1290);
+  session.step(mix,1600);
+  session.step(mix,1900);
+  session.step(choice,2200);
+  for(let t=3000;t<4200;t+=67) session.step(final,t);
+  session.finish(7000);
+  assert.deepEqual(messages,['🎯 화장한 비올레타: 선택 1 · 지금 판단 어려움',
+    '🎯 화장한 비올레타: 선택 2 · 지금 판단 어려움','🎯 화장한 비올레타: 정답 4번']);
+});
+test('공개 얼굴이 가려지면 번호를 보내지 않는다',()=>{
+  const sent=[];
+  const session=new Session((stage,slot)=>sent.push(slot));
+  session.step(scene('final'),0);
+  session.finish(5000);
+  session.finish(5100);
+  assert.deepEqual(sent,[null]);
+});
+test('공유·감시·거탐 텔레그램을 켰을 때만 일반 전송 경로를 사용한다',()=>{
+  const main=fs.readFileSync(__dirname+'/../js/monitors/main.js','utf8');
+  const sent=[],popup={enabled:true,telegram:true},captureManager={isStreaming:true};
+  const window={violetta:{},telegramNotifier:{send:(...args)=>sent.push(args)}};
+  vm.runInNewContext(main.slice(main.indexOf('if (window.violetta) window.violetta.send'),main.indexOf('const originalStop =')),
+    {window,config:{items:{popup}},captureManager});
+  window.violetta.send('1');
+  popup.telegram=false;window.violetta.send('2');
+  popup.telegram=true;popup.enabled=false;window.violetta.send('3');
+  popup.enabled=true;captureManager.isStreaming=false;window.violetta.send('4');
+  assert.deepEqual(sent,[['1']]);
+});
+
+test('브라우저 프레임 처리에서 선택 알림과 공개 알림을 분리하고 중지 시 화면을 비운다',()=>{
+  let time=0,current=scene('intro',[3]);
+  const status={hidden:true},canvas={getContext:()=>({drawImage(){},getImageData:()=>current})};
+  const window={},video={videoWidth:420,videoHeight:300,readyState:4};
+  const document={getElementById:()=>status,createElement:()=>canvas};
+  vm.runInNewContext(fs.readFileSync(__dirname+'/../js/violetta.js','utf8'),
+    {window,document,performance:{now:()=>time}});
+  const sent=[],api=window.violetta;
+  api.send=text=>sent.push(text);
+  api.scan(current,video,true);
+  function read(stage,slot) {
+    current=scene(stage,[slot].filter(Boolean));
+    for(let i=0;i<5;i++) {time+=67;api.frame(video);}
+  }
+  read('intro',3);
+  assert.match(status.textContent,/3번/);
+  time+=500;
+  read('choice');
+  read('final',2);
+  assert.deepEqual(sent,['🎯 화장한 비올레타: 선택 1 · 지금 판단 어려움','🎯 화장한 비올레타: 정답 2번']);
+  api.stop();
+  read('intro',4);
+  assert.equal(status.hidden,true);
+});

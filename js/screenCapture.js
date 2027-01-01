@@ -499,6 +499,10 @@ class ScreenCaptureManager {
     let seq = 0;
     const onVideoFrame = (_now, metadata) => {
       if (!this.isStreaming || generation !== this.presentedFrameGeneration) return;
+      if(window.violetta) {
+        try { window.violetta.frame(this.videoEl); }
+        catch(error) { console.warn('비올레타 분석 실패',error); }
+      }
       seq++;
       this.latestPresentedFrame = {
         seq,
@@ -808,6 +812,10 @@ class ScreenCaptureManager {
               popupImageData.frameMeta = this.buildPopupFrameMeta(popupImageData);
               safelyAnalyze('거짓말 탐지기', () => (
                 window.imageAnalyzer.processPopupStructureFrame(popupImageData)
+              ));
+              // Also process hidden tabs where requestVideoFrameCallback can pause.
+              if(window.violetta) safelyAnalyze('비올레타', () => window.violetta.scan(
+                popupImageData.textImage, this.videoEl, window.imageAnalyzer.popupState.popupEventActive
               ));
             }
           }
