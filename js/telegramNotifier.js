@@ -33,6 +33,29 @@ function telegramMessageUrl(message) {
   return 'https://t.me/c/' + chatId + '/' + topic + messageId;
 }
 
+const POPUP_ACK_PREFIX = 'pack:';
+const POPUP_ACK_LABEL = '✅ 확인 (알람 끄기)';
+const POPUP_ACK_DONE_TEXT = '✅ 거탐 확인 완료 · 알람을 껐습니다';
+const POPUP_ACK_TOAST = '확인 완료 · 알람을 껐습니다';
+const POPUP_ACK_STALE_TOAST = '이미 확인되었거나 지난 알람입니다.';
+
+function normalizePopupEventId(eventId) {
+  const clean = String(eventId ?? '').replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!clean) return '';
+  return clean.slice(0, 64 - POPUP_ACK_PREFIX.length);
+}
+
+function popupAckButton(eventId) {
+  const clean = normalizePopupEventId(eventId);
+  if (!clean) return null;
+  return { text: POPUP_ACK_LABEL, callback_data: POPUP_ACK_PREFIX + clean };
+}
+
+function popupAckMarkup(eventId) {
+  const button = popupAckButton(eventId);
+  return button ? { inline_keyboard: [[button]] } : null;
+}
+
 // 판정에 필요한 수치만 남긴다. 전체 영상·대화·원본 프레임은 넣지 않는다.
 async function attachPopupReview(form, target, evidence) {
   const id = evidence.reviewId || crypto.randomUUID().replaceAll('-', '').slice(0,24);
@@ -74,10 +97,13 @@ async function attachPopupReview(form, target, evidence) {
   const buttons = ['실제 거탐','오탐','애매함'].map((text,i) => ({
     text, callback_data:'mt1:' + id + ':' + i + ':' + tag
   }));
-  form.set('reply_markup',JSON.stringify({inline_keyboard:[buttons]}));
+  const keyboardRows = [buttons];
+  const ackButton = popupAckButton(evidence.popupEventId);
+  if (ackButton) keyboardRows.push([ackButton]);
+  form.set('reply_markup',JSON.stringify({inline_keyboard:keyboardRows}));
 }
 
-// 룬 재사용 시간 사진 아래에도 거탐 사진과 같은 방식의 분류 버튼을 붙인다. 사진의 숫자와 프로그램이 센 시간을 비교해 누른다.
+// 룬 재사용 시간 사진에는 읽은 시간·센 시간과 수치 근거만 남기고 맞음·오탐 인라인 버튼은 붙이지 않는다.
 // 근거: [알린 분, 센 남은 시간(초), 화면에서 읽은 초(분만 보이면 분×60, 못 읽었으면 null), 자리 x, y]
 async function attachCooldownReview(form, target, { minute, remaining, reading }) {
   const id = crypto.randomUUID().replaceAll('-', '').slice(0, 24);
@@ -86,16 +112,9 @@ async function attachCooldownReview(form, target, { minute, remaining, reading }
   const clock = seconds => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
   const read = !reading ? '지금은 숫자를 못 읽어 마지막 값에서 이어 셈'
     : reading.seconds === undefined ? '화면에서 읽은 값 ' + reading.minutes + '분대' : '화면에서 읽은 값 ' + clock(reading.seconds);
-  const ask = target.relayUrl ? '사진의 숫자와 맞으면 [실제 거탐], 틀리면 [오탐]을 눌러 주세요.' : '사진의 숫자와 맞으면 [맞음], 틀리면 [오탐]을 눌러 주세요.';
-  const caption = form.get('caption').slice(0, 600) + '\n🔎 ' + read + ' · 센 시간 ' + clock(row[1]) + '\n' + ask;
+  const caption = form.get('caption').slice(0, 600) + '\n🔎 ' + read + ' · 센 시간 ' + clock(row[1]);
   const full = caption + '\n사건 ' + id + '\n감지 근거 2026-12-31.1\n' + JSON.stringify([row]);
   form.set('caption', full);
-  if (target.relayUrl) { form.set('reviewId', id); return; }
-  const encoder = new TextEncoder();
-  const key = await crypto.subtle.importKey('raw', encoder.encode(target.botToken), {name:'HMAC',hash:'SHA-256'}, false, ['sign']);
-  const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode('mt1:' + target.chatId + ':' + full)));
-  const tag = Array.from(signature.slice(0, 12), x => x.toString(16).padStart(2, '0')).join('');
-  form.set('reply_markup', JSON.stringify({inline_keyboard:[['맞음', '오탐', '애매함'].map((text, i) => ({text, callback_data:'mt1:' + id + ':' + i + ':' + tag}))]}));
 }
 
 // 보고 봇 대화로 갈 사본을 중계 서버에 요청한다. 원래 알림과 무관하며 실패해도 조용히 넘어간다.
@@ -139,6 +158,15 @@ class TelegramNotifier {
     catch { this.config = defaults; }
     this.sent = new Map();
     this.pending = new Set();
+    this.updateOffset = 0;
+    this.pollTimer = null;
+    this.pollInFlight = false;
+    this.polling = false;
+    this.fastPolling = false;
+    this.activePollIntervalMs = 1000;
+    this.idlePollIntervalMs = 5000;
+    this.onPopupAck = null;
+    this.onCallbackQuery = null;
   }
 
   saveConfig(settings) {
@@ -149,6 +177,8 @@ class TelegramNotifier {
   }
 
   disconnect() {
+    this.stopCallbackPolling();
+    this.updateOffset = 0;
     this.config = {...this.defaults};
     this.sent.clear();
     try {
@@ -199,6 +229,9 @@ class TelegramNotifier {
     const relay = Boolean(target.relayUrl);
     let url, options;
     if (relay) {
+      if (['getUpdates', 'answerCallbackQuery', 'editMessageReplyMarkup', 'editMessageText'].includes(method)) {
+        return { ok: false, unsupported: true, message: '현재 중계 서버는 텔레그램 콜백 확인을 지원하지 않습니다.' };
+      }
       if (method === 'sendMessage') {
         const chat = await this.request('getChat', target);
         if (!chat.ok) return chat;
@@ -208,10 +241,14 @@ class TelegramNotifier {
         return { ok: false, message: '텔레그램 중계는 텍스트 메시지를 지원합니다.' };
       }
       url = new URL(target.relayUrl);
+      const payload = { method, text: body?.get('text') };
+      if (method === 'sendMessage' && body?.has('reply_markup')) {
+        try { payload.reply_markup = JSON.parse(body.get('reply_markup')); } catch { /* ignore invalid markup */ }
+      }
       options = {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + target.relayKey, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ method, text: body?.get('text') }),
+        body: JSON.stringify(payload),
       };
       if (method === 'sendPhoto') {
         body.set('method', method);
@@ -219,13 +256,14 @@ class TelegramNotifier {
         options.body = body;
       }
     } else {
-      if (sending && (!/^[1-9]\d*$/.test(target.chatId) || target.threadId)) {
+      const needsChatId = sending && method !== 'getUpdates' && method !== 'answerCallbackQuery';
+      if (needsChatId && (!/^[1-9]\d*$/.test(target.chatId) || target.threadId)) {
         return {ok:false, message:'텔레그램은 개인 대화만 지원합니다. 텔레그램 연결에서 본인 기기를 등록하세요.'};
       }
       url = new URL('https://api.telegram.org/bot' + target.botToken + '/' + method);
-      if (sending) {
+      if (needsChatId) {
         body.set('chat_id', target.chatId);
-        if (target.threadId) body.set('message_thread_id', target.threadId);
+        if (target.threadId && !method.startsWith('editMessage')) body.set('message_thread_id', target.threadId);
       } else if (method === 'getChat') {
         url.searchParams.set('chat_id', target.chatId);
       }
@@ -248,8 +286,8 @@ class TelegramNotifier {
     }
     const data = await response.json().catch(() => null);
     if (response.ok && data?.ok === true) {
-      return sending
-        ? { ok: true, message: '텔레그램 전송 성공', messageUrl: telegramMessageUrl(data.result), watch:data.watch }
+      return sending && method !== 'getUpdates' && method !== 'answerCallbackQuery'
+        ? { ok: true, message: '텔레그램 전송 성공', messageUrl: telegramMessageUrl(data.result), watch:data.watch, data:data.result }
         : { ok: true, data: data.result };
     }
     if (relay && data?.relay_error) {
@@ -280,11 +318,14 @@ class TelegramNotifier {
       message = 'Telegram 연결 경로에 오류가 발생했습니다 (HTTP ' + code + ').';
       if (sending) message += ' 채팅에서 수신 여부를 확인하세요.';
     }
+    else if (code === 409) message = 'Telegram 콜백 폴링이 다른 연결(웹훅)과 충돌했습니다 (HTTP 409).';
     else if (code === 429) message = '전송이 너무 잦습니다. 잠시 뒤 다시 시도하세요.';
     else if (/thread|topic/.test(description)) message = 'Topic ID가 잘못되었거나 토픽이 닫혀 있습니다.';
     else if (/chat not found|chat_id/.test(description)) message = 'Chat ID를 확인하고 봇을 채팅에 추가하세요.';
     else message = 'Telegram이 전송을 거부했습니다 (HTTP ' + code + ').';
-    return { ok: false, message, uncertain: sending && (!data || code >= 500) };
+    const retryAfterRaw = Number(data?.parameters?.retry_after);
+    const retryAfter = Number.isFinite(retryAfterRaw) && retryAfterRaw > 0 ? retryAfterRaw : undefined;
+    return { ok: false, message, errorCode: code, retryAfter, uncertain: sending && method !== 'getUpdates' && (!data || code >= 500) };
   }
 
   async deliver(text, force, action) {
@@ -311,12 +352,214 @@ class TelegramNotifier {
     return result;
   }
 
-  sendText(target, text) {
-    return this.request('sendMessage', target, new URLSearchParams({ text: String(text) }));
+  sendText(target, text, options = {}) {
+    const params = new URLSearchParams({ text: String(text) });
+    if (options?.replyMarkup) {
+      params.set('reply_markup', typeof options.replyMarkup === 'string'
+        ? options.replyMarkup
+        : JSON.stringify(options.replyMarkup));
+    }
+    return this.request('sendMessage', target, params);
   }
 
   send(text, force = false) {
     return this.deliver(text, force, target => this.sendText(target, text));
+  }
+
+  async sendPopupRepeat(text, eventId) {
+    this.syncSavedConfig();
+    if (!this.config.enabled) return { ok: false, skipped: true, reason: 'disabled', message: '자동 텔레그램 알림이 꺼져 있습니다.' };
+    let target;
+    try { target = this.getTarget(); }
+    catch (error) { return this.report({ ok: false, message: '미연결 · 텔레그램 연결을 눌러 이 브라우저를 등록하세요.' }); }
+    const result = await this.sendText(target, text, { replyMarkup: popupAckMarkup(eventId) });
+    return this.report(result);
+  }
+
+  async sendPriorityText(text) {
+    this.syncSavedConfig();
+    if (!this.config.enabled) return { ok: false, skipped: true, reason: 'disabled', message: '자동 텔레그램 알림이 꺼져 있습니다.' };
+    let target;
+    try { target = this.getTarget(); }
+    catch { return this.report({ ok: false, message: '미연결 · 텔레그램 연결을 눌러 이 브라우저를 등록하세요.' }); }
+    const result = await this.sendText(target, text);
+    return this.report(result);
+  }
+
+  async getUpdates(offset = this.updateOffset, timeout = 0) {
+    this.syncSavedConfig();
+    let target;
+    try { target = this.getTarget(); }
+    catch (error) { return { ok: false, message: error.message }; }
+    if (target.relayUrl) return { ok: false, unsupported: true, message: '현재 중계 서버는 텔레그램 콜백 확인을 지원하지 않습니다.' };
+    return this.request('getUpdates', target, new URLSearchParams({
+      offset: String(offset),
+      timeout: String(timeout),
+      allowed_updates: JSON.stringify(['callback_query']),
+    }));
+  }
+
+  async answerCallbackQuery(callbackQueryId, text = '', showAlert = false) {
+    let target;
+    try { target = this.getTarget(); }
+    catch (error) { return { ok: false, message: error.message }; }
+    if (target.relayUrl) return { ok: false, unsupported: true };
+    const params = new URLSearchParams({ callback_query_id: String(callbackQueryId) });
+    if (text) params.set('text', String(text).slice(0, 200));
+    if (showAlert) params.set('show_alert', 'true');
+    return this.request('answerCallbackQuery', target, params);
+  }
+
+  async editMessageReplyMarkup(messageId, replyMarkup) {
+    let target;
+    try { target = this.getTarget(); }
+    catch (error) { return { ok: false, message: error.message }; }
+    if (target.relayUrl) return { ok: false, unsupported: true };
+    return this.request('editMessageReplyMarkup', target, new URLSearchParams({
+      message_id: String(messageId),
+      reply_markup: JSON.stringify(replyMarkup ?? { inline_keyboard: [] }),
+    }));
+  }
+
+  async editMessageText(messageId, text, replyMarkup) {
+    let target;
+    try { target = this.getTarget(); }
+    catch (error) { return { ok: false, message: error.message }; }
+    if (target.relayUrl) return { ok: false, unsupported: true };
+    const params = new URLSearchParams({
+      message_id: String(messageId),
+      text: String(text),
+    });
+    if (replyMarkup) params.set('reply_markup', JSON.stringify(replyMarkup));
+    return this.request('editMessageText', target, params);
+  }
+
+  async acknowledgePopupMessage(callbackQuery) {
+    const message = callbackQuery?.message;
+    const messageId = message?.message_id;
+    if (!Number.isSafeInteger(messageId) || messageId < 1) return { ok: false, skipped: true };
+    try {
+      const keyboard = message.reply_markup?.inline_keyboard;
+      const remainingRows = Array.isArray(keyboard)
+        ? keyboard
+          .map(row => Array.isArray(row) ? row.filter(btn => !String(btn?.callback_data ?? '').startsWith(POPUP_ACK_PREFIX)) : [])
+          .filter(row => row.length > 0)
+        : [];
+      if (remainingRows.length > 0) {
+        return await this.editMessageReplyMarkup(messageId, { inline_keyboard: remainingRows });
+      }
+      if (typeof message.text === 'string') {
+        return await this.editMessageText(messageId, POPUP_ACK_DONE_TEXT, { inline_keyboard: [] });
+      }
+      return await this.editMessageReplyMarkup(messageId, { inline_keyboard: [] });
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  scheduleNextPoll(delayMs) {
+    if (!this.polling) return;
+    if (this.pollTimer != null) clearTimeout(this.pollTimer);
+    this.pollTimer = setTimeout(() => {
+      this.pollTimer = null;
+      void this.runPollCycle();
+    }, Math.max(0, delayMs));
+  }
+
+  async runPollCycle() {
+    if (!this.polling) return;
+    if (this.pollInFlight) {
+      this.scheduleNextPoll(this.fastPolling ? this.activePollIntervalMs : this.idlePollIntervalMs);
+      return;
+    }
+    this.pollInFlight = true;
+    let nextDelay = this.fastPolling ? this.activePollIntervalMs : this.idlePollIntervalMs;
+    try {
+      const result = await this.pollUpdatesOnce();
+      if (result?.unsupported || result?.reason === 'disabled') {
+        this.stopCallbackPolling();
+        return;
+      }
+      if (result?.errorCode === 409) {
+        nextDelay = 15000;
+      } else if (result?.errorCode === 429) {
+        nextDelay = Math.max(1000, Math.ceil((result.retryAfter || 1) * 1000));
+      } else if (result?.errorCode === 401 || result?.errorCode === 403 || result?.errorCode === 404) {
+        this.stopCallbackPolling();
+        return;
+      } else {
+        nextDelay = this.fastPolling ? this.activePollIntervalMs : this.idlePollIntervalMs;
+      }
+    } finally {
+      this.pollInFlight = false;
+      if (this.polling) this.scheduleNextPoll(nextDelay);
+    }
+  }
+
+  async pollUpdatesOnce() {
+    this.syncSavedConfig();
+    if (!this.config.enabled) return { ok: false, skipped: true, reason: 'disabled' };
+    let target;
+    try { target = this.getTarget(); }
+    catch (error) { return { ok: false, message: error.message }; }
+    if (target.relayUrl) return { ok: false, unsupported: true, message: '현재 중계 서버는 텔레그램 콜백 확인을 지원하지 않습니다.' };
+    const result = await this.getUpdates(this.updateOffset, 0);
+    if (!result.ok || !Array.isArray(result.data)) return result;
+    for (const update of result.data) {
+      if (Number.isInteger(update?.update_id) && update.update_id >= this.updateOffset) {
+        this.updateOffset = update.update_id + 1;
+      }
+      const cq = update?.callback_query;
+      if (!cq || typeof cq !== 'object') continue;
+      const chatId = cq.message?.chat?.id ?? cq.from?.id;
+      if (chatId != null && String(chatId) !== String(target.chatId)) continue;
+      const data = String(cq.data ?? '');
+      if (data.startsWith('mt1:')) {
+        try { this.onCallbackQuery?.(cq); } catch { /* 룬·거탐 분류 콜백 오류는 알람 폴링을 막지 않는다. */ }
+        continue;
+      }
+      if (data.startsWith(POPUP_ACK_PREFIX)) {
+        const eventId = data.slice(POPUP_ACK_PREFIX.length);
+        const handled = Boolean(this.onPopupAck?.(eventId, cq));
+        if (cq.id) {
+          try { await this.answerCallbackQuery(cq.id, handled ? POPUP_ACK_TOAST : POPUP_ACK_STALE_TOAST); } catch { /* ignore */ }
+        }
+        if (handled) {
+          try { await this.acknowledgePopupMessage(cq); } catch { /* ignore */ }
+        }
+        continue;
+      }
+      try { this.onCallbackQuery?.(cq); } catch { /* ignore */ }
+    }
+    return result;
+  }
+
+  startCallbackPolling(fast = this.fastPolling) {
+    const escalating = Boolean(fast) && !this.fastPolling;
+    this.fastPolling = Boolean(fast);
+    if (this.polling && !escalating) return;
+    this.polling = true;
+    this.scheduleNextPoll(0);
+  }
+
+  setPopupPolling(active) {
+    if (active) {
+      this.startCallbackPolling(true);
+      return;
+    }
+    this.fastPolling = false;
+    if (this.onCallbackQuery && this.polling) {
+      this.scheduleNextPoll(this.idlePollIntervalMs);
+    } else {
+      this.stopCallbackPolling();
+    }
+  }
+
+  stopCallbackPolling() {
+    this.polling = false;
+    this.fastPolling = false;
+    if (this.pollTimer != null) clearTimeout(this.pollTimer);
+    this.pollTimer = null;
   }
 
   sendAlert(text, category = 'chime', force = false) {

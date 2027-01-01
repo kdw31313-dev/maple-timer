@@ -126,16 +126,16 @@ async function photoForm(settings) {
   assert.equal(requests.length, 1);
   return requests[0][1];
 }
-test('텔레그램 사진에 읽은 시간과 맞음·오탐 버튼을 붙인다', async () => {
+test('텔레그램 룬 재사용 사진에는 읽은 시간만 남기고 맞음·오탐 버튼은 붙이지 않는다', async () => {
   const direct = await photoForm({ botToken: '123:fake_test', chatId: '456' });
   assert.match(direct.caption, /^⏰ 룬 재사용 대기\n/);
   assert.match(direct.caption, /화면에서 읽은 값 4:59 · 센 시간 5:00/);
   assert.match(direct.caption, /\n사건 [a-f0-9]{24}\n감지 근거 [.\d-]+\n\[\[5,300,299,318,56\]\]$/);
-  const buttons = JSON.parse(direct.reply_markup).inline_keyboard[0];
-  assert.deepEqual(buttons.map(b => b.text), ['맞음', '오탐', '애매함']);
-  assert.ok(buttons.every(b => Buffer.byteLength(b.callback_data) <= 64));
+  assert.doesNotMatch(direct.caption, /\[맞음\]|\[오탐\]|\[실제 거탐\]/);
+  assert.equal(direct.reply_markup, undefined);
   const relay = await photoForm({ relayUrl: 'https://relay.example.test/telegram', relayKey: 'A'.repeat(43) });
-  assert.match(relay.reviewId, /^[a-f0-9]{24}$/);
-  assert.ok(relay.caption.includes('\n사건 ' + relay.reviewId + '\n감지 근거 '));
-  assert.match(relay.caption, /맞으면 \[실제 거탐\]/);
+  assert.equal(relay.reviewId, undefined);
+  assert.equal(relay.reply_markup, undefined);
+  assert.match(relay.caption, /화면에서 읽은 값 4:59 · 센 시간 5:00/);
+  assert.doesNotMatch(relay.caption, /\[맞음\]|\[오탐\]|\[실제 거탐\]/);
 });
