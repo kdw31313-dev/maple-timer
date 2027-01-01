@@ -167,3 +167,29 @@ test('첫 선택 프레임에서 바로 확정하고 이후 입력·공개로 �
   assert.deepEqual(events[0],['choice',4,1,4100]);
   assert.equal(events.length,2);
 });
+
+// Compact G-B peak observations only; no image, answer history or reveal.
+function observed(key, target, mirror=false) {
+  const {end,samples}=require('./violetta-peaks.json')[key];
+  const frames=samples.map(([t,points])=>({
+    t,p:points.map(([x,y,s])=>({x:mirror?421-x:x,y,s}))
+  }));
+  assert.ok(frames.every(f=>f.t<end));
+  return trajectory(frames,end,target);
+}
+
+test('12fps에서 짧게 관측한 리본을 교차 뒤 다시 연결하고 다음 선택으로 이어간다',()=>{
+  const first=observed('n12-1',1);
+  assert.equal(first.slot,4,JSON.stringify(first));
+  const second=observed('n12-2',first.slot);
+  assert.equal(second.slot,2,JSON.stringify(second));
+  assert.equal(observed('n12-2',1,true).slot,3);
+});
+test('매초 두 프레임을 잃은 선택 직전에는 실제 도착 간격으로 감속을 계산한다',()=>{
+  assert.equal(observed('ndrop-1',1).slot,4);
+});
+test('긴 가림 뒤 위치가 바뀌면 다른 경로와 비용 차가 커도 번호를 단정하지 않는다',()=>{
+  const decision=observed('t12-1',4);
+  assert.ok(decision.margin>=2);
+  assert.equal(decision.slot,null);
+});

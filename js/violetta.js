@@ -189,11 +189,27 @@
         }
       }
     }
+    // A bow seen only once during a turn may have slipped behind another.
+    // Retain it only if two neighbouring turns before the choice support
+    // its depth and the interpolated x falls within half a bow width.
+    function supported(o, group) {
+      const i = groups.indexOf(group);
+      const left = groups[i - 1], right = groups[i + 1];
+      if (!left || !right || right.t - left.t > 1300) return false;
+      const fraction = (group.t - left.t) / (right.t - left.t);
+      return left.pts.some(a => a.n >= left.n * 0.45 && Math.abs(a.y - o.y) < 20 &&
+        right.pts.some(b => b.n >= right.n * 0.45 && Math.abs(b.y - o.y) < 20 &&
+          Math.abs(b.x - a.x) < 200 && Math.abs(a.x + (b.x - a.x) * fraction - o.x) < 16));
+    }
     return groups
+      // An isolated flash within the same turn must not become a second
+      // velocity sample. Compare burst midpoints, not the frame indices.
+      .filter((g, i) => g.pts.some(o => o.n > 1) || !groups.some((neighbor, j) =>
+        i !== j && neighbor.n > 1 && Math.abs((neighbor.t + neighbor.end - g.t - g.end) / 2) < 300))
       .map((g) => ({
         t: (g.t + g.end) / 2,
         p: g.pts
-          .filter((o) => o.n >= g.n * 0.45 && o.s >= 21)
+          .filter((o) => (o.n >= g.n * 0.45 || supported(o, g)) && o.s >= 21)
           .sort((a, b) => b.n - a.n || b.s - a.s)
           .slice(0, 4)
           .sort((a, b) => a.x - b.x),
@@ -243,26 +259,34 @@
                 cost: tr.miss && tr.x > 90 && tr.x < 330 ? 2 : 0,
                 track: { ...tr, miss: tr.miss + 1 },
               };
-            const dt = Math.max(0.24, (t - tr.t) / 1000 + (terminal ? 0.2 : 0));
+            const dt = Math.max(0.05, (t - tr.t) / 1000);
+            const uncertaintyTime = Math.max(0.25, dt);
             const dx = o.x - tr.x,
               dy = o.y - tr.y;
             const v = dx / dt;
-            const xErr = dx - tr.v * Math.min(dt, 1.1);
+            // A sprite brakes on arrival. Integrate exponentially decaying
+            // velocity over the actual interval to the button transition.
+            const travelTime = terminal ? 0.14 * (1 - Math.exp(-dt / 0.14)) : Math.min(dt, 1.1);
+            const xErr = dx - tr.v * travelTime;
             // Depth diverges on departure, stays fairly level during travel,
             // and converges again as the four sprites settle.
-            const yWeight = terminal ? 0 : gi === 0 || t - begin < 650 || end - t < 650 ? 1 : 4;
+            const edge = Math.min(t - begin, end - t);
+            const yWeight = terminal ? 0 : 1 + 3 * Math.max(0, Math.min(1, (edge - 470) / 350));
             // Reversals of meaningful speed are unlikely during an occlusion.
-            const reverse = tr.v * v < 0 ? Math.min(Math.abs(tr.v), Math.abs(v)) : 0;
+            const reverse = !terminal && tr.v * v < 0 ? Math.min(Math.abs(tr.v), Math.abs(v)) : 0;
             const cost =
               (tr.miss && !terminal ? (dy / 8) ** 2 : 0) +
               (reverse / 32) ** 2 +
-              (xErr / (15 + dt * 43)) ** 2 +
+              (xErr / (15 + uncertaintyTime * 43)) ** 2 +
               ((yWeight * dy) / 22) ** 2 +
-              (dx / (dt * 260)) ** 2;
+              (dx / (uncertaintyTime * 260)) ** 2;
             // A highlight can occupy the fourth peak while two bows overlap.
             // Treat an impossible jump as clutter and keep the predicted path.
             if (!terminal && cost > 12) return { cost: 12, track: { ...tr, miss: tr.miss + 1 } };
-            return { cost, track: { x: o.x, y: o.y, t, v: gi === 0 ? 0 : 0.8 * v + 0.2 * tr.v, miss: 0 } };
+            // A long disappearance followed by a different position makes
+            // identity unsafe, even if the other three paths are plausible.
+            const blind = tr.blind || (dt > 1.45 && Math.abs(dx) > 60);
+            return { cost, track: { blind, x: o.x, y: o.y, t, v: gi === 0 ? 0 : 0.8 * v + 0.2 * tr.v, miss: 0 } };
           }),
         );
         for (const perm of orders) {
@@ -287,7 +311,7 @@
         // Reject both a globally poor fit and a near tie on the target,
         // even when the most likely permutation itself is unique.
         // A destination inferred entirely from missing observations is unsafe.
-        const observed = best.hasEndpoint;
+        const observed = best.hasEndpoint && !best.tracks[target - 1].blind;
         const reason = !observed ? 'endpoint' : residual > 7 ? 'fit' : margin < 2 ? 'ambiguous' : null;
         return { slot: reason ? null : winner + 1, margin, residual, reason, turns: groups.length };
       }
