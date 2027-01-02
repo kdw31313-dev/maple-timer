@@ -63,6 +63,12 @@
 
         <div id="popup-countdown" role="timer" aria-label="거짓말 탐지기 시간" hidden style="margin:10px 0;padding:12px 16px;border-radius:12px;background:#3a1015;color:#ffd35b;font-size:28px;font-weight:800;text-align:center"></div>
         <div id="violetta-status" role="status" hidden style="margin:10px 0;padding:14px;border-radius:12px;background:#11263d;color:#a2f5ff;font-size:22px;font-weight:700;text-align:center"></div>
+        <div id="violetta-autoclick-bar" class="monitor-telegram" aria-label="비올레타 자동 클릭 (로컬 도우미)" style="margin:6px 0">
+          <strong>비올레타 자동 클릭</strong>
+          <label><input type="checkbox" id="toggle-violetta-autoclick"> 로컬 도우미로 확정 시 1회 클릭 (기본 꺼짐)</label>
+          <button type="button" id="btn-violetta-autoclick-stop" class="btn btn-small btn-secondary" hidden>즉시 중지</button>
+          <span id="violetta-autoclick-status" role="status">꺼짐 · 확실할 때만 클릭, 불확실하면 텔레그램으로 보류</span>
+        </div>
         <div id="experience-rest" role="status" hidden style="margin:10px 0;padding:10px 16px;border-radius:12px;background:#12263d;color:#9fd0ff;font-size:20px;font-weight:700;text-align:center"></div>
 
         <!-- 화면 공유 뷰포트 및 ROI 오버레이 -->
@@ -177,7 +183,8 @@
   <script src="js/검출정확도개선.js?v=2027-01-01.1"></script>
   <script src="js/룬검출정확도.js?v=20261215-4"></script>
   <script src="js/거탐검출정확도.js?v=2026-12-29.1"></script>
-  <script src="js/violetta.js?v=2027-01-01.4"></script>
+  <script src="js/violetta.js?v=2027-01-02.1"></script>
+  <script src="js/violettaAutoClick.js?v=2027-01-02.1"></script>
   <script src="js/screenCapture.js?v=2027-01-01.2"></script>
   <script src="js/pipController.js?v=2026-12-28.1"></script>
   <script src="js/popupCountdown.js?v=2026-12-27.2"></script>

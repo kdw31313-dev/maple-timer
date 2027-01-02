@@ -113,3 +113,7 @@ node --test local/popup-shape-videos.test.cjs
 ## 캐릭터별 일퀘 · 주간 보스 대시보드
 
 Node.js 22 이상을 설치한 PC에서 저장소 루트의 `node dashboard/server.cjs`를 실행한 뒤 http://127.0.0.1:8766/ 을 엽니다. 넥슨 Open API의 마이 페이지 → 애플리케이션 등록에서 메이플스토리 개발용 키를 발급해 로컬 화면에 입력하세요. 서버는 키를 메모리에 보관하고 종료하면 잊습니다. 캐릭터를 선택할 때 현재 스케줄러를 조회하며 같은 요청은 1분 동안 재사용합니다. 넥슨 게임 데이터 출처는 NEXON Open API입니다.
+
+## 화장한 비올레타 자동 클릭 로컬 도우미 (Windows)
+
+화장한 비올레타 찾기 선택 창에서 번호가 확정됐을 때만 Windows 네이티브 입력(`SendInput`)으로 1회 클릭하는 선택형 로컬 도우미입니다(기본 꺼짐, 불확실하면 클릭하지 않고 기존 텔레그램 알림 유지). 실행 방법·안전장치·한계는 [automation/README.md](automation/README.md)를 참고하세요.

@@ -389,19 +389,24 @@
       return {stage,slot:this.slot};
     }
   }
+  function slotPoint(rect,slot,target='button') {
+    if(!rect || !Number.isInteger(slot) || slot<1 || slot>slots.length) return null;
+    const y=target==='sprite' ? 175 : 263;
+    return {nx:rect.x+(slots[slot-1]/420)*rect.w, ny:rect.y+(y/300)*rect.h};
+  }
   function caption(stage,slot,round) {
     const label=stage==='final' ? '정답' : '선택 '+round+' · 지금';
     return '🎯 화장한 비올레타: '+label+' '+(slot ? slot+'번' : '판단 어려움');
   }
   if(typeof module!=='undefined') {
-    module.exports={trajectory,bowPeaks,possibleHeader,locate,phase,oddFace,Session,caption};
+    module.exports={trajectory,bowPeaks,possibleHeader,locate,phase,oddFace,Session,caption,slots,slotPoint};
     return;
   }
 
   const status=document.getElementById('violetta-status');
-  let canvas,ctx,session,box,misses=0,lastFrame=-Infinity;
+  let canvas,ctx,session,sessionId=null,sessionSeq=0,box,misses=0,lastFrame=-Infinity;
   function stop() {
-    session=box=null;
+    session=box=sessionId=null;
     misses=0;
     lastFrame=-Infinity;
     status.hidden=true;
@@ -441,10 +446,32 @@
     if(!box) {
       box=locate(preview);
       if(!box) return;
-      session ??= new Session((stage,slot,round)=>window.violetta.send?.(caption(stage,slot,round)));
+      if(!session) {
+        sessionId='browser-'+(++sessionSeq);
+        const activeId=sessionId;
+        session=new Session((stage,slot,round,eventTime)=>{
+          const detectedAt=performance.now();
+          const rect=box ? {...box} : null;
+          try {
+            window.violetta.onEvent?.({
+              stage,
+              slot,
+              round,
+              sessionId:activeId,
+              box:rect,
+              point:slotPoint(rect,slot),
+              decision:stage==='choice' ? session?.decision ?? null : null,
+              detectedAt,
+              eventTime,
+              wallTime:Date.now(),
+            });
+          } catch {}
+          window.violetta.send?.(caption(stage,slot,round));
+        });
+      }
       session.last ??= time;
     }
     frame(video,time);
   }
-  window.violetta={scan,frame,stop};
+  window.violetta={scan,frame,stop,slotPoint};
 })();
