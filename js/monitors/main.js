@@ -200,6 +200,8 @@ let popupTelegramTimer = null, popupTelegramInFlight = false, popupTelegramBacko
 let popupTelegramErrorCount = 0;
 const violettaQueue = [];
 let violettaInFlight = 0, violettaRetryTimer = null, violettaBackoffUntil = 0, violettaPriorityUntil = 0;
+const variantQueue = [];
+let variantInFlight = 0, variantRetryTimer = null, variantBackoffUntil = 0, variantPriorityUntil = 0;
 const acknowledge = window.document?.getElementById('popup-ack');
 acknowledge?.addEventListener('click', stopPopupAlarm);
 
@@ -338,6 +340,119 @@ function enqueueViolettaSend(text) {
   void dispatchViolettaMessage(text, false);
 }
 
+function clearVariantQueue() {
+  variantQueue.length = 0;
+  if (variantRetryTimer != null) clearTimeout(variantRetryTimer);
+  variantRetryTimer = null;
+  variantBackoffUntil = 0;
+  variantPriorityUntil = 0;
+}
+
+function scheduleVariantFlush(delayMs) {
+  if (variantRetryTimer != null) clearTimeout(variantRetryTimer);
+  variantRetryTimer = setTimeout(() => {
+    variantRetryTimer = null;
+    void flushVariantQueue();
+  }, Math.max(0, delayMs));
+}
+
+function queueVariantRetry(entry, delayMs) {
+  if (!canSendVioletta()) { clearVariantQueue(); return; }
+  if (!variantQueue.some(item => item.dedupeKey === entry.dedupeKey)) {
+    variantQueue.push({ ...entry, retry: true });
+  }
+  scheduleVariantFlush(delayMs);
+}
+
+async function dispatchVariantAlert(entry) {
+  if (!canSendVioletta()) { clearVariantQueue(); return; }
+  const notifier = window.telegramNotifier;
+  if (!notifier) { clearVariantQueue(); return; }
+  variantInFlight++;
+  variantPriorityUntil = Math.max(variantPriorityUntil, Date.now() + POPUP_REPEAT_MS);
+  try {
+    const result = notifier.sendVariantPhoto
+      ? await notifier.sendVariantPhoto(entry.caption, entry.photo, {
+          dedupeKey: entry.dedupeKey,
+          popupEventId: entry.popupEventId,
+          retry: entry.retry,
+        })
+      : await notifier.send(entry.caption);
+    if (result?.errorCode === 429) {
+      const retryMs = Math.max(1000, Math.ceil((Number(result.retryAfter) || 1) * 1000));
+      variantBackoffUntil = Math.max(variantBackoffUntil, Date.now() + retryMs);
+      variantPriorityUntil = Math.max(variantPriorityUntil, variantBackoffUntil + POPUP_REPEAT_MS);
+      queueVariantRetry(entry, Math.max(0, variantBackoffUntil - Date.now()));
+      return;
+    }
+    if (!result?.ok && result?.errorCode >= 500) {
+      variantBackoffUntil = Math.max(variantBackoffUntil, Date.now() + 2000);
+      queueVariantRetry(entry, 2000);
+      return;
+    }
+  } catch {
+    queueVariantRetry(entry, 1000);
+  } finally {
+    variantInFlight = Math.max(0, variantInFlight - 1);
+  }
+  if (variantQueue.length && canSendVioletta() && Date.now() >= variantBackoffUntil) {
+    void flushVariantQueue();
+  }
+}
+
+function flushVariantQueue() {
+  if (!variantQueue.length) return;
+  if (!canSendVioletta()) { clearVariantQueue(); return; }
+  if (violettaQueue.length > 0 || violettaInFlight > 0) {
+    scheduleVariantFlush(250);
+    return;
+  }
+  const waitMs = Math.max(variantBackoffUntil, violettaBackoffUntil) - Date.now();
+  if (waitMs > 0) { scheduleVariantFlush(waitMs); return; }
+  while (variantQueue.length && Date.now() >= Math.max(variantBackoffUntil, violettaBackoffUntil)) {
+    const entry = variantQueue.shift();
+    void dispatchVariantAlert(entry);
+  }
+}
+
+function enqueueVariantAlert(event, photo = null) {
+  const popup = config.items.popup;
+  if (!popup?.enabled || !captureManager.isStreaming || !event) return;
+  const popupEvent = ensurePopupEvent();
+  if (!popupEvent.duplicate) {
+    startPopupAlarm(popup, popupEvent);
+    window.audioNotifier?.presentAlert?.(event.alertText);
+  }
+  if (typeof setStatus === 'function' && event.alertText) {
+    setStatus('popup', event.alertText);
+  }
+  if (!popup.telegram) return;
+
+  const caption = typeof window.lieDetectorVariants?.formatVariantCaption === 'function'
+    ? window.lieDetectorVariants.formatVariantCaption(event)
+    : String(event.alertText || '🚨 거짓말탐지기 감지');
+  const entry = {
+    dedupeKey: event.eventId || (event.variant + ':' + (event.detectedAt || Date.now())),
+    popupEventId: popupEvent.eventId,
+    caption,
+    photo,
+    retry: false,
+  };
+  const now = Date.now();
+  // Yield 1s generic repeat ping slot so variant photo/caption lands first.
+  variantPriorityUntil = Math.max(variantPriorityUntil, now + POPUP_REPEAT_MS);
+  // Respect Violetta priority & any active 429 backoff.
+  const backoffUntil = Math.max(variantBackoffUntil, violettaBackoffUntil);
+  if (violettaQueue.length > 0 || violettaInFlight > 0 || now < backoffUntil) {
+    if (!variantQueue.some(item => item.dedupeKey === entry.dedupeKey)) {
+      variantQueue.push(entry);
+    }
+    scheduleVariantFlush(Math.max(200, backoffUntil - now));
+    return;
+  }
+  void dispatchVariantAlert(entry);
+}
+
 function schedulePopupTelegramTick(event, delayMs) {
   if (activePopupAlarm?.eventId !== event.eventId) return;
   if (popupTelegramTimer != null) clearTimeout(popupTelegramTimer);
@@ -355,9 +470,11 @@ async function runPopupTelegramTick(event) {
   const notifier = window.telegramNotifier;
   if (!notifier?.sendPopupRepeat) { stopPopupTelegramLoop(); return; }
 
-  // 비올레타 번호 메시지가 대기·전송 중이거나 같은 1초 슬롯에 방금 보냈으면 반복 핑을 건너뛴다.
-  if (violettaQueue.length > 0 || violettaInFlight > 0 || Date.now() <= violettaPriorityUntil) {
+  // 비올레타 번호 메시지 또는 전 유형 거탐 알림이 대기·전송 중이거나 같은 1초 슬롯에 방금 보냈으면 반복 핑을 건너뛴다.
+  if (violettaQueue.length > 0 || violettaInFlight > 0 || Date.now() <= violettaPriorityUntil
+      || variantQueue.length > 0 || variantInFlight > 0 || Date.now() <= variantPriorityUntil) {
     if (violettaQueue.length > 0) void flushViolettaQueue();
+    else if (variantQueue.length > 0) void flushVariantQueue();
     schedulePopupTelegramTick(event, POPUP_REPEAT_MS);
     return;
   }
@@ -450,7 +567,9 @@ function stable(id, active) {
 function synchronize() {
   if (!config.items.popup.enabled) {
     stopPopupAlarm();
+    clearVariantQueue();
     window.violetta?.stop();
+    window.lieDetectorVariants?.stop?.();
   }
   const rune = config.items.rune;
   document.getElementById('toggle-rune-detection').checked = rune.enabled && rune.mode !== 'precision';
@@ -492,6 +611,7 @@ root.addEventListener('change', async event => {
     if (key === 'popup' && field === 'telegram' && !value) {
       stopPopupTelegramLoop();
       clearViolettaQueue();
+      clearVariantQueue();
     }
     if (!['volume','sound','telegram','repeat','cooldown'].includes(field)) {
       if (key === 'rune') {
@@ -679,7 +799,9 @@ const originalStop = captureManager.stopCapture.bind(captureManager);
 captureManager.stopCapture = () => {
   stopPopupAlarm();
   clearViolettaQueue();
+  clearVariantQueue();
   window.violetta?.stop();
+  window.lieDetectorVariants?.stop?.();
   popupRecording.stop();
   window.popupCountdown?.stop();
   generation++;
@@ -691,7 +813,10 @@ captureManager.stopCapture = () => {
   resetCooldown();
   return originalStop();
 };
-window.addEventListener('pagehide', () => { stopPopupAlarm(); clearViolettaQueue(); pool.close(); });
+if (window.lieDetectorVariants) {
+  window.lieDetectorVariants.send = (event, photo) => enqueueVariantAlert(event, photo);
+}
+window.addEventListener('pagehide', () => { stopPopupAlarm(); clearViolettaQueue(); clearVariantQueue(); pool.close(); });
 window.mapleNativeMonitors = {
   config, pool, analyze,
   enableTelegramAlerts() {

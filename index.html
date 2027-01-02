@@ -69,6 +69,22 @@
           <button type="button" id="btn-violetta-autoclick-stop" class="btn btn-small btn-secondary" hidden>즉시 중지</button>
           <span id="violetta-autoclick-status" role="status">꺼짐 · 확실할 때만 클릭, 불확실하면 텔레그램으로 보류</span>
         </div>
+        <div id="lie-detector-variant-status" role="status" hidden style="margin:8px 0;padding:12px 14px;border-radius:12px;background:#2a1938;color:#ffd875;font-size:20px;font-weight:700;text-align:center"></div>
+        <div id="lie-detector-variants-bar" class="monitor-telegram" aria-label="거탐 전 유형 텔레그램 알림 설정" style="margin:6px 0">
+          <details>
+            <summary><strong id="lie-detector-variants-summary">거탐 전 유형 텔레그램 알림 (알림 전용 · 6/6 켜짐)</strong></summary>
+            <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:8px">
+              <label><input type="checkbox" id="toggle-variant-textInput" checked> 📝 문장 입력</label>
+              <label><input type="checkbox" id="toggle-variant-correctSentence" checked> 📚 올바른 문장 찾기</label>
+              <label><input type="checkbox" id="toggle-variant-clickDetector" checked> 🖱️ 클릭 거탐</label>
+              <label><input type="checkbox" id="toggle-variant-transparentShape" checked> 🔷 투명 도형 찾기</label>
+              <label><input type="checkbox" id="toggle-variant-generativeAi" checked> 🤖 생성형 AI</label>
+              <label><input type="checkbox" id="toggle-variant-voiceDetector" checked> 🔊 음성 거탐</label>
+            </div>
+            <p style="margin:6px 0 0;font-size:12px;opacity:0.85">화장한 비올레타 포함 전 유형을 알림 전용으로 감지해 팝업 크롭 사진을 전송합니다. 이 설정은 자동 클릭·키 입력을 수행하지 않으며, 실제 게임에서 직접 풀어야 합니다.</p>
+          </details>
+          <span id="lie-detector-variants-last" role="status">대기 중 · 감지 시 즉시 사진+알림 전송 (자동 입력 없음)</span>
+        </div>
         <div id="experience-rest" role="status" hidden style="margin:10px 0;padding:10px 16px;border-radius:12px;background:#12263d;color:#9fd0ff;font-size:20px;font-weight:700;text-align:center"></div>
 
         <!-- 화면 공유 뷰포트 및 ROI 오버레이 -->
@@ -173,7 +189,7 @@
 
   <!-- 스크립트 불러오기 모듈 -->
   <script src="js/storage.js?v=20260812-3"></script>
-  <script src="js/telegramNotifier.js?v=2027-01-02.2"></script><script type="module" src="js/telegramSettings.js?v=20261215-2"></script>
+  <script src="js/telegramNotifier.js?v=2027-01-02.3"></script><script type="module" src="js/telegramSettings.js?v=20261215-2"></script>
   <script src="js/audioNotifier.js?v=2027-01-01.1"></script>
   <script src="js/거탐인식기기준.js?v=20260818-1"></script>
   <script src="js/버프인식기기준.js?v=20260917-1"></script>
@@ -185,10 +201,11 @@
   <script src="js/거탐검출정확도.js?v=2026-12-29.1"></script>
   <script src="js/violetta.js?v=2027-01-02.2"></script>
   <script src="js/violettaAutoClick.js?v=2027-01-02.1"></script>
-  <script src="js/screenCapture.js?v=2027-01-02.2"></script>
+  <script src="js/lieDetectorVariants.js?v=2027-01-02.3"></script>
+  <script src="js/screenCapture.js?v=2027-01-02.3"></script>
   <script src="js/pipController.js?v=2026-12-28.1"></script>
   <script src="js/popupCountdown.js?v=2026-12-27.2"></script>
   <script src="js/app.js?v=20261209-review1"></script>
-  <script type="module" src="js/monitors/main.js?v=2027-01-02.2"></script>
+  <script type="module" src="js/monitors/main.js?v=2027-01-02.3"></script>
 </body>
 </html>

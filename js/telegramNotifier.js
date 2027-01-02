@@ -403,9 +403,122 @@ class TelegramNotifier {
     this.priorityPending.add(key);
     try {
       // Immediate same-tick fetch without setTimeout, polling locks, or repeat-ping queuing.
-      const result = await this.sendText(target, text, { skipRelayChatCheck: true });
+      const result = await this.sendText(target, text, {
+        skipRelayChatCheck: true,
+        replyMarkup: options?.replyMarkup,
+      });
       if (result.ok) this.prioritySent.set(key, Date.now());
       return this.report(result);
+    } finally {
+      this.priorityPending.delete(key);
+    }
+  }
+
+  resolveVariantPhotoBlob(photoPayload) {
+    if (!photoPayload) return null;
+    if (typeof Blob === 'function' && photoPayload instanceof Blob) {
+      const ext = photoPayload.type === 'image/png' ? 'png' : 'jpg';
+      return { blob: photoPayload, filename: 'maple-lie-detector.' + ext };
+    }
+    if (photoPayload?.blob && typeof Blob === 'function' && photoPayload.blob instanceof Blob) {
+      const mime = photoPayload.mimeType || photoPayload.blob.type || 'image/png';
+      const ext = mime === 'image/png' ? 'png' : 'jpg';
+      return { blob: photoPayload.blob, filename: 'maple-lie-detector.' + ext };
+    }
+    const dataUrl = typeof photoPayload === 'string' ? photoPayload : photoPayload?.dataUrl;
+    if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/')) {
+      const comma = dataUrl.indexOf(',');
+      if (comma < 0) return null;
+      const header = dataUrl.slice(5, comma);
+      const mimeMatch = /^([^;]+)/.exec(header);
+      const mime = mimeMatch ? mimeMatch[1] : 'image/png';
+      const payload = dataUrl.slice(comma + 1);
+      let bytes;
+      if (/;base64$/i.test(header)) {
+        if (typeof atob === 'function') {
+          const bin = atob(payload);
+          bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        } else if (typeof Buffer === 'function') {
+          bytes = new Uint8Array(Buffer.from(payload, 'base64'));
+        }
+      }
+      if (bytes && typeof Blob === 'function') {
+        const ext = mime === 'image/png' ? 'png' : 'jpg';
+        return { blob: new Blob([bytes], { type: mime }), filename: 'maple-lie-detector.' + ext };
+      }
+    }
+    return null;
+  }
+
+  async sendVariantPhoto(caption, photoPayload, options = {}) {
+    this.syncSavedConfig();
+    if (!this.config.enabled) {
+      return { ok: false, skipped: true, reason: 'disabled', message: '자동 텔레그램 알림이 꺼져 있습니다.' };
+    }
+    let target;
+    try { target = this.getTarget(); }
+    catch { return this.report({ ok: false, message: '미연결 · 텔레그램 연결을 눌러 이 브라우저를 등록하세요.' }); }
+
+    if (!target.relayUrl && (!/^[1-9]\d*$/.test(target.chatId) || target.threadId)) {
+      return this.report({ ok: false, message: '감지 사진은 개인 대화로만 보냅니다. 텔레그램 연결에서 다시 등록하세요.' });
+    }
+
+    const destination = target.relayUrl || (target.chatId + ':' + target.threadId);
+    const key = destination + ':variant:' + String(options?.dedupeKey ?? caption);
+    const now = Date.now();
+    for (const [entry, at] of this.prioritySent) if (now - at >= 3000) this.prioritySent.delete(entry);
+    if (!options?.retry && (this.priorityPending.has(key) || this.prioritySent.has(key))) {
+      return { ok: false, skipped: true, reason: 'duplicate' };
+    }
+
+    this.priorityPending.add(key);
+    try {
+      const text = String(caption ?? '').slice(0, 1024);
+      const replyMarkup = options?.popupEventId ? popupAckMarkup(options.popupEventId) : null;
+      const relayCacheKey = target.relayUrl ? target.relayUrl + '\0' + target.relayKey : '';
+      if (target.relayUrl && !this.verifiedPrivateRelays.has(relayCacheKey)) {
+        const chat = await this.request('getChat', target);
+        if (!chat.ok) return this.report(chat);
+        if (chat.data?.type !== 'private') {
+          return this.report({ ok: false, message: '개인 대화 확인 실패 · 사진을 전송하지 않았습니다.' });
+        }
+      }
+
+      let resolved = null;
+      try { resolved = this.resolveVariantPhotoBlob(photoPayload); } catch { resolved = null; }
+
+      let photoResult = null;
+      if (resolved?.blob) {
+        const form = new FormData();
+        form.set('caption', text);
+        form.set('photo', resolved.blob, resolved.filename);
+        if (replyMarkup && !target.relayUrl) {
+          form.set('reply_markup', JSON.stringify(replyMarkup));
+        }
+        photoResult = await this.request('sendPhoto', target, form);
+        if (photoResult.ok) {
+          this.prioritySent.set(key, Date.now());
+          return this.report(photoResult);
+        }
+        // 429·인증 오류·불확실 전송은 텍스트 폴백으로 중복/폭주를 만들지 않고 그대로 반환한다.
+        if (photoResult.errorCode === 429 || photoResult.errorCode === 401 || photoResult.errorCode === 403
+            || photoResult.errorCode === 404 || photoResult.uncertain) {
+          return this.report(photoResult);
+        }
+      }
+
+      // 사진 캡처/전송 실패 시 최소한 텍스트 알림은 반드시 전송되도록 폴백한다.
+      const fallback = await this.sendText(target, text, {
+        replyMarkup,
+        skipRelayChatCheck: true,
+      });
+      if (fallback.ok) this.prioritySent.set(key, Date.now());
+      return this.report({
+        ...fallback,
+        fallbackToText: true,
+        photoError: photoResult?.message || '사진을 준비하지 못해 텍스트 알림으로 대체했습니다.',
+      });
     } finally {
       this.priorityPending.delete(key);
     }

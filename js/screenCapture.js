@@ -783,7 +783,9 @@ class ScreenCaptureManager {
               const preview = this.popupPreviewCtx.getImageData(
                 0, 0, this.popupPreviewCanvas.width, this.popupPreviewCanvas.height
               );
-              shouldAnalyzePopup = this.hasPopupFastTemplateSignal(preview) || Boolean(window.violetta?.needsLocate?.());
+              shouldAnalyzePopup = this.hasPopupFastTemplateSignal(preview)
+                || Boolean(window.violetta?.needsLocate?.())
+                || Boolean(window.lieDetectorVariants?.hasFastSignal?.(preview));
             }
             if (shouldAnalyzePopup) {
               if (this.popupCanvas.width !== popupWidth || this.popupCanvas.height !== popupHeight) {
@@ -823,6 +825,11 @@ class ScreenCaptureManager {
               // Also process hidden tabs where requestVideoFrameCallback can pause.
               if(window.violetta) safelyAnalyze('비올레타', () => window.violetta.scan(
                 popupImageData.textImage, this.videoEl, window.imageAnalyzer.popupState.popupEventActive
+              ));
+              if (window.lieDetectorVariants) safelyAnalyze('거탐 유형 알림', () => window.lieDetectorVariants.scan(
+                popupImageData.textImage, this.videoEl, {
+                  violettaActive: Boolean(window.violetta?.isActive?.()),
+                }
               ));
             }
           }
