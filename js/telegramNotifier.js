@@ -158,6 +158,9 @@ class TelegramNotifier {
     catch { this.config = defaults; }
     this.sent = new Map();
     this.pending = new Set();
+    this.prioritySent = new Map();
+    this.priorityPending = new Set();
+    this.verifiedPrivateRelays = new Set();
     this.updateOffset = 0;
     this.pollTimer = null;
     this.pollInFlight = false;
@@ -181,6 +184,9 @@ class TelegramNotifier {
     this.updateOffset = 0;
     this.config = {...this.defaults};
     this.sent.clear();
+    this.prioritySent.clear();
+    this.priorityPending.clear();
+    this.verifiedPrivateRelays.clear();
     try {
       localStorage.removeItem(this.storageKey);
       this.storedConfig = null;
@@ -196,6 +202,7 @@ class TelegramNotifier {
       if (saved !== null && (typeof saved !== 'object' || Array.isArray(saved))) return false;
       this.config = { ...this.defaults, ...saved };
       this.storedConfig = raw;
+      this.verifiedPrivateRelays.clear();
       return true;
     } catch { return false; }
   }
@@ -224,15 +231,16 @@ class TelegramNotifier {
     return { botToken, chatId, threadId };
   }
 
-  async request(method, target, body) {
+  async request(method, target, body, reqOptions = {}) {
     const sending = Boolean(body);
     const relay = Boolean(target.relayUrl);
+    const relayCacheKey = relay ? target.relayUrl + '\0' + target.relayKey : '';
     let url, options;
     if (relay) {
       if (['getUpdates', 'answerCallbackQuery', 'editMessageReplyMarkup', 'editMessageText'].includes(method)) {
         return { ok: false, unsupported: true, message: '현재 중계 서버는 텔레그램 콜백 확인을 지원하지 않습니다.' };
       }
-      if (method === 'sendMessage') {
+      if (method === 'sendMessage' && !(reqOptions?.skipRelayChatCheck && this.verifiedPrivateRelays.has(relayCacheKey))) {
         const chat = await this.request('getChat', target);
         if (!chat.ok) return chat;
         if (chat.data?.type !== 'private') return {ok:false,message:'개인 대화만 지원합니다.'};
@@ -286,6 +294,9 @@ class TelegramNotifier {
     }
     const data = await response.json().catch(() => null);
     if (response.ok && data?.ok === true) {
+      if (relay && method === 'getChat' && data.result?.type === 'private') {
+        this.verifiedPrivateRelays.add(relayCacheKey);
+      }
       return sending && method !== 'getUpdates' && method !== 'answerCallbackQuery'
         ? { ok: true, message: '텔레그램 전송 성공', messageUrl: telegramMessageUrl(data.result), watch:data.watch, data:data.result }
         : { ok: true, data: data.result };
@@ -359,7 +370,7 @@ class TelegramNotifier {
         ? options.replyMarkup
         : JSON.stringify(options.replyMarkup));
     }
-    return this.request('sendMessage', target, params);
+    return this.request('sendMessage', target, params, options?.skipRelayChatCheck ? { skipRelayChatCheck: true } : undefined);
   }
 
   send(text, force = false) {
@@ -376,14 +387,28 @@ class TelegramNotifier {
     return this.report(result);
   }
 
-  async sendPriorityText(text) {
+  async sendPriorityText(text, options = {}) {
     this.syncSavedConfig();
     if (!this.config.enabled) return { ok: false, skipped: true, reason: 'disabled', message: '자동 텔레그램 알림이 꺼져 있습니다.' };
     let target;
     try { target = this.getTarget(); }
     catch { return this.report({ ok: false, message: '미연결 · 텔레그램 연결을 눌러 이 브라우저를 등록하세요.' }); }
-    const result = await this.sendText(target, text);
-    return this.report(result);
+    const destination = target.relayUrl || (target.chatId + ':' + target.threadId);
+    const key = destination + ':' + String(options?.dedupeKey ?? text);
+    const now = Date.now();
+    for (const [entry, at] of this.prioritySent) if (now - at >= 3000) this.prioritySent.delete(entry);
+    if (!options?.retry && (this.priorityPending.has(key) || this.prioritySent.has(key))) {
+      return { ok: false, skipped: true, reason: 'duplicate' };
+    }
+    this.priorityPending.add(key);
+    try {
+      // Immediate same-tick fetch without setTimeout, polling locks, or repeat-ping queuing.
+      const result = await this.sendText(target, text, { skipRelayChatCheck: true });
+      if (result.ok) this.prioritySent.set(key, Date.now());
+      return this.report(result);
+    } finally {
+      this.priorityPending.delete(key);
+    }
   }
 
   async getUpdates(offset = this.updateOffset, timeout = 0) {

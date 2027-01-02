@@ -499,17 +499,24 @@ class ScreenCaptureManager {
     let seq = 0;
     const onVideoFrame = (_now, metadata) => {
       if (!this.isStreaming || generation !== this.presentedFrameGeneration) return;
-      if(window.violetta) {
-        try { window.violetta.frame(this.videoEl); }
-        catch(error) { console.warn('비올레타 분석 실패',error); }
-      }
       seq++;
+      const presentedFrames = Number.isFinite(metadata?.presentedFrames) ? metadata.presentedFrames : seq;
+      const mediaTime = Number.isFinite(metadata?.mediaTime) ? metadata.mediaTime : null;
       this.latestPresentedFrame = {
         seq,
-        presentedFrames: Number.isFinite(metadata?.presentedFrames) ? metadata.presentedFrames : seq,
-        mediaTime: Number.isFinite(metadata?.mediaTime) ? metadata.mediaTime : null,
+        presentedFrames,
+        mediaTime,
         receivedAt: Date.now()
       };
+      if (window.violetta) {
+        try {
+          window.violetta.frame(this.videoEl, performance.now(), {
+            source: 'rvfc',
+            presentedFrames,
+            mediaTime
+          });
+        } catch (error) { console.warn('비올레타 분석 실패', error); }
+      }
       try {
         this.videoFrameCallbackId = this.videoEl.requestVideoFrameCallback(onVideoFrame);
       } catch {
@@ -776,7 +783,7 @@ class ScreenCaptureManager {
               const preview = this.popupPreviewCtx.getImageData(
                 0, 0, this.popupPreviewCanvas.width, this.popupPreviewCanvas.height
               );
-              shouldAnalyzePopup = this.hasPopupFastTemplateSignal(preview);
+              shouldAnalyzePopup = this.hasPopupFastTemplateSignal(preview) || Boolean(window.violetta?.needsLocate?.());
             }
             if (shouldAnalyzePopup) {
               if (this.popupCanvas.width !== popupWidth || this.popupCanvas.height !== popupHeight) {

@@ -199,7 +199,7 @@ let popupInterval, silencePopup, activePopupAlarm = null;
 let popupTelegramTimer = null, popupTelegramInFlight = false, popupTelegramBackoffUntil = 0;
 let popupTelegramErrorCount = 0;
 const violettaQueue = [];
-let violettaSending = false, violettaRetryTimer = null, violettaBackoffUntil = 0, violettaPriorityUntil = 0;
+let violettaInFlight = 0, violettaRetryTimer = null, violettaBackoffUntil = 0, violettaPriorityUntil = 0;
 const acknowledge = window.document?.getElementById('popup-ack');
 acknowledge?.addEventListener('click', stopPopupAlarm);
 
@@ -268,58 +268,74 @@ function scheduleViolettaFlush(delayMs) {
   }, Math.max(0, delayMs));
 }
 
-async function flushViolettaQueue() {
-  if (violettaSending) return;
+function queueViolettaRetry(text, delayMs) {
+  if (!canSendVioletta()) { clearViolettaQueue(); return; }
+  if (!violettaQueue.some(item => item.text === text)) {
+    violettaQueue.unshift({ text, retry: true });
+  }
+  scheduleViolettaFlush(delayMs);
+}
+
+async function dispatchViolettaMessage(text, retry = false) {
+  if (!canSendVioletta()) { clearViolettaQueue(); return; }
+  const notifier = window.telegramNotifier;
+  if (!notifier) { clearViolettaQueue(); return; }
+  violettaInFlight++;
+  violettaPriorityUntil = Math.max(violettaPriorityUntil, Date.now() + POPUP_REPEAT_MS);
+  try {
+    const result = notifier.sendPriorityText
+      ? await notifier.sendPriorityText(text, { retry })
+      : await notifier.send(text);
+    if (result?.errorCode === 429) {
+      const retryMs = Math.max(1000, Math.ceil((Number(result.retryAfter) || 1) * 1000));
+      violettaBackoffUntil = Math.max(violettaBackoffUntil, Date.now() + retryMs);
+      violettaPriorityUntil = Math.max(violettaPriorityUntil, violettaBackoffUntil + POPUP_REPEAT_MS);
+      queueViolettaRetry(text, Math.max(0, violettaBackoffUntil - Date.now()));
+      return;
+    }
+    if (!result?.ok && result?.errorCode >= 500) {
+      violettaBackoffUntil = Math.max(violettaBackoffUntil, Date.now() + 2000);
+      queueViolettaRetry(text, 2000);
+      return;
+    }
+  } catch {
+    queueViolettaRetry(text, 1000);
+  } finally {
+    violettaInFlight = Math.max(0, violettaInFlight - 1);
+  }
+  if (violettaQueue.length && canSendVioletta() && Date.now() >= violettaBackoffUntil) {
+    void flushViolettaQueue();
+  }
+}
+
+function flushViolettaQueue() {
   if (!violettaQueue.length) return;
   if (!canSendVioletta()) { clearViolettaQueue(); return; }
   const waitMs = violettaBackoffUntil - Date.now();
   if (waitMs > 0) { scheduleViolettaFlush(waitMs); return; }
-  const notifier = window.telegramNotifier;
-  if (!notifier) { clearViolettaQueue(); return; }
-  violettaSending = true;
-  const text = violettaQueue.shift();
-  try {
-    violettaPriorityUntil = Date.now() + POPUP_REPEAT_MS;
-    const sendFn = notifier.sendPriorityText
-      ? () => notifier.sendPriorityText(text)
-      : () => notifier.send(text);
-    const result = await sendFn();
-    if (result?.errorCode === 429) {
-      const retryMs = Math.max(1000, Math.ceil((Number(result.retryAfter) || 1) * 1000));
-      violettaBackoffUntil = Date.now() + retryMs;
-      violettaPriorityUntil = violettaBackoffUntil + POPUP_REPEAT_MS;
-      violettaQueue.unshift(text);
-      scheduleViolettaFlush(retryMs);
-      return;
-    }
-    if (!result?.ok && result?.errorCode >= 500) {
-      violettaBackoffUntil = Date.now() + 2000;
-      violettaQueue.unshift(text);
-      scheduleViolettaFlush(2000);
-      return;
-    }
-  } catch {
-    if (canSendVioletta()) {
-      violettaQueue.unshift(text);
-      scheduleViolettaFlush(1000);
-      return;
-    }
-  } finally {
-    violettaSending = false;
-  }
-  if (violettaQueue.length && canSendVioletta()) {
-    void flushViolettaQueue();
+  while (violettaQueue.length && Date.now() >= violettaBackoffUntil) {
+    const entry = violettaQueue.shift();
+    void dispatchViolettaMessage(entry.text, entry.retry);
   }
 }
 
 function enqueueViolettaSend(text) {
   if (!canSendVioletta()) return;
-  if (!activePopupAlarm && !popupTelegramInFlight && !violettaSending && !violettaQueue.length && Date.now() >= violettaBackoffUntil) {
-    window.telegramNotifier?.send(text);
+  const now = Date.now();
+  // Immediately preempt any scheduled 1s popup repeat ping in this slot.
+  violettaPriorityUntil = Math.max(violettaPriorityUntil, now + POPUP_REPEAT_MS);
+  if (now < violettaBackoffUntil) {
+    if (!violettaQueue.some(item => item.text === text)) {
+      const entry = { text, retry: false };
+      if (String(text).includes('선택 ')) violettaQueue.unshift(entry);
+      else violettaQueue.push(entry);
+    }
+    scheduleViolettaFlush(violettaBackoffUntil - now);
     return;
   }
-  violettaQueue.push(text);
-  void flushViolettaQueue();
+  // Not in 429 backoff: invoke sendPriorityText -> fetch(sendMessage) synchronously
+  // in the same event-loop tick without setTimeout or waiting on prior HTTP calls.
+  void dispatchViolettaMessage(text, false);
 }
 
 function schedulePopupTelegramTick(event, delayMs) {
@@ -340,7 +356,7 @@ async function runPopupTelegramTick(event) {
   if (!notifier?.sendPopupRepeat) { stopPopupTelegramLoop(); return; }
 
   // 비올레타 번호 메시지가 대기·전송 중이거나 같은 1초 슬롯에 방금 보냈으면 반복 핑을 건너뛴다.
-  if (violettaQueue.length > 0 || violettaSending || Date.now() <= violettaPriorityUntil) {
+  if (violettaQueue.length > 0 || violettaInFlight > 0 || Date.now() <= violettaPriorityUntil) {
     if (violettaQueue.length > 0) void flushViolettaQueue();
     schedulePopupTelegramTick(event, POPUP_REPEAT_MS);
     return;

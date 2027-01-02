@@ -15,10 +15,13 @@
   // buttons and the pale trim before requesting a full-resolution crop.
   // Cheap mid-game entry check when sharing starts after the initial alert.
   function possibleHeader(frame) {
-    for(let y=2;y<frame.height-30;y+=2) {
+    const d=frame.data,w=frame.width,h=frame.height;
+    for(let y=2;y<h-30;y+=2) {
       let run=0;
-      for(let x=0;x<frame.width;x+=16) {
-        run=pixel(frame,x,y,header) ? run+1 : 0;
+      const row=y*w;
+      for(let x=0;x<w;x+=16) {
+        const i=(row+x)*4;
+        run=header(d[i],d[i+1],d[i+2]) ? run+1 : 0;
         if(run>=4) return true;
       }
     }
@@ -46,29 +49,45 @@
   }
 
   function count(frame,x,y,w,h,rule) {
+    const d=frame.data, stride=frame.width*4;
     let n=0;
-    for(let j=y;j<y+h;j++) for(let i=x;i<x+w;i++) if(pixel(frame,i,j,rule)) n++;
+    for(let j=y, je=y+h; j<je; j++) {
+      let idx=j*stride+x*4;
+      for(let i=0; i<w; i++, idx+=4) {
+        if(rule(d[idx],d[idx+1],d[idx+2])) n++;
+      }
+    }
     return n;
   }
 
   function phase(frame,tracking=false) {
-    if(count(frame,30,25,360,27,header)<5400) return null;
-    const cyan=slots.filter(x=>count(frame,x-36,250,72,26,teal)>760).length;
-    const inactive=slots.filter(x=>count(frame,x-36,250,72,26,gray)>700).length;
+    // Choice prompts cover a wide strip of the header with gold/white text,
+    // so a slight crop offset can dip header pixels just under 5400 even when
+    // all four choice buttons are clearly active. Check choice first.
+    const hdr=count(frame,30,25,360,27,header);
+    if(hdr<4600) return null;
     const gold=count(frame,96,30,95,18,yellow);
-    const reveal=count(frame,245,30,84,18,yellow);
-    const floor=count(frame,30,217,360,16,white);
-    if(cyan>=3 && gold>32) return 'choice';
+    if(gold>32) {
+      let cyan=0;
+      for(let i=0;i<4;i++) if(count(frame,slots[i]-36,250,72,26,teal)>760) cyan++;
+      if(cyan>=3) return 'choice';
+    }
+    if(hdr<5400) return null;
+    let inactive=0;
+    for(let i=0;i<4;i++) if(count(frame,slots[i]-36,250,72,26,gray)>700) inactive++;
     if(inactive<3) return null;
     // Some result screens retain the previous heading over the spotlights.
     const results=[181,201,221,240].every(x=>count(frame,x-8,65,17,23,
       (r,g,b)=>r>130 && r-b>65 && g<155)>8);
     if(gold>32 && results && count(frame,170,87,80,12,(r,g,b)=>r>160&&g<80)<20) return 'final';
+    const reveal=count(frame,245,30,84,18,yellow);
     if(reveal>45 && gold<25) return 'final';
+    const floor=count(frame,30,217,360,16,white);
     if(gold>45 && floor>4100) return 'intro';
     // A near sprite can cover one pool of light. Keep the same crop when
     // the trimmed header, inactive buttons and three other cones persist.
-    const cones=slots.filter(x=>count(frame,x-12,212,24,22,white)>70).length;
+    let cones=0;
+    for(let i=0;i<4;i++) if(count(frame,slots[i]-12,212,24,22,white)>70) cones++;
     if(floor<4050 && (cones===4 || (tracking && cones===3))) return 'mix';
     return null;
   }
@@ -131,16 +150,19 @@
   // The cones strongly affect luminance. The yellow bow against the purple cap
   // has a local G-B maximum even in the shadows. Sample at half scale and use
   // a summed-area table for the three stacked rectangles at each location.
+  const satBuf = new Int32Array(211 * 123);
   function bowPeaks({ data: d }) {
-    const w = 211,
-      a = new Int32Array(w * 123);
+    const w = 211, a = satBuf;
+    a.fill(0, 0, w * 39);
     for (let y = 38; y < 122; y++) {
       let sum = 0;
+      const rowOff = (y + 1) * w;
+      const prevOff = y * w;
+      a[rowOff] = 0;
       for (let x = 0; x < 210; x++) {
         const i = (y * 420 + x) * 8;
         sum += d[i + 1] - d[i + 2];
-        const j = (y + 1) * w + x + 1;
-        a[j] = sum + a[j - w];
+        a[rowOff + x + 1] = sum + a[prevOff + x + 1];
       }
     }
     const rect = (x, y, r, h) =>
@@ -148,14 +170,17 @@
     const peaks = [];
     for (let y = 57; y <= 105; y++) {
       const r = Math.round(8 + (y - 83) * 0.1),
-        h = Math.round(r * 0.85);
+        h = Math.round(r * 0.85),
+        v = y - (h >> 1),
+        invArea = 1 / (2 * r * h);
       for (let x = 18; x <= 191; x++) {
-        const v = y - (h >> 1);
         const m = rect(x, v, r, h);
-        const above = m - rect(x, v - h, r, h),
-          below = m - rect(x, v + h, r, h);
-        const s = (above * 0.7 + below * 0.3) / (2 * r * h);
-        if (s > 19 && above > 0 && below > 0) peaks.push({ x: x * 2, y: y * 2, s });
+        const above = m - rect(x, v - h, r, h);
+        if (above <= 0) continue;
+        const below = m - rect(x, v + h, r, h);
+        if (below <= 0) continue;
+        const s = (above * 0.7 + below * 0.3) * invArea;
+        if (s > 19) peaks.push({ x: x * 2, y: y * 2, s });
       }
     }
     peaks.sort((a, b) => b.s - a.s);
@@ -167,62 +192,176 @@
     return out;
   }
 
+  function pushRawBurst(groups, t, p) {
+    if (p.length < 2 || p[0].s < 36 || p[1].s < 27) return;
+    let g = groups.at(-1);
+    if (!g || t - g.end > 150 || t - g.t > 300) groups.push((g = { t, end: t, pts: [], n: 0 }));
+    g.end = t;
+    g.n++;
+    for (const { x, y, s } of p) {
+      const match = g.pts.find((q) => q.last !== t && Math.abs(q.x - x) < 42 && Math.abs(q.y - y) < 22);
+      if (!match) g.pts.push({ x, y, s, n: 1, last: t });
+      else {
+        match.n++;
+        match.last = t;
+        match.x += (x - match.x) / match.n;
+        match.y += (y - match.y) / match.n;
+        match.s += (s - match.s) / match.n;
+      }
+    }
+  }
+
+  // A bow seen only once during a turn may have slipped behind another.
+  // Retain it only if two neighbouring turns before the choice support
+  // its depth and the interpolated x falls within half a bow width.
+  function supportedAt(o, groups, i) {
+    const group = groups[i];
+    const left = groups[i - 1], right = groups[i + 1];
+    if (!left || !right || right.t - left.t > 1300) return false;
+    const fraction = (group.t - left.t) / (right.t - left.t);
+    return left.pts.some(a => a.n >= left.n * 0.45 && Math.abs(a.y - o.y) < 20 &&
+      right.pts.some(b => b.n >= right.n * 0.45 && Math.abs(b.y - o.y) < 20 &&
+        Math.abs(b.x - a.x) < 200 && Math.abs(a.x + (b.x - a.x) * fraction - o.x) < 16));
+  }
+
+  function finalizeRawGroup(groups, i) {
+    const g = groups[i];
+    const gMid = (g.t + g.end) / 2;
+    const keepFlash = g.pts.some(o => o.n > 1) || !groups.some((neighbor, j) =>
+      i !== j && neighbor.n > 1 && Math.abs((neighbor.t + neighbor.end) / 2 - gMid) < 300);
+    if (!keepFlash) return null;
+    const p = g.pts
+      .filter((o) => (o.n >= g.n * 0.45 || supportedAt(o, groups, i)) && o.s >= 21)
+      .sort((a, b) => b.n - a.n || b.s - a.s)
+      .slice(0, 4)
+      .sort((a, b) => a.x - b.x);
+    return p.length >= 2 ? { t: gMid, p } : null;
+  }
+
   // A turn shows the bow in several consecutive frames. Merge each burst so
   // that the left/right offsets of the rotating sprite don't become velocity.
   function turns(frames) {
     const groups = [];
-    for (const { t, p } of frames) {
-      if (p.length < 2 || p[0].s < 36 || p[1].s < 27) continue;
-      let g = groups.at(-1);
-      if (!g || t - g.end > 150 || t - g.t > 300) groups.push((g = { t, pts: [], n: 0 }));
-      g.end = t;
-      g.n++;
-      for (const { x, y, s } of p) {
-        const match = g.pts.find((q) => q.last !== t && Math.abs(q.x - x) < 42 && Math.abs(q.y - y) < 22);
-        if (!match) g.pts.push({ x, y, s, n: 1, last: t });
-        else {
-          match.n++;
-          match.last = t;
-          match.x += (x - match.x) / match.n;
-          match.y += (y - match.y) / match.n;
-          match.s += (s - match.s) / match.n;
-        }
-      }
+    for (const { t, p } of frames) pushRawBurst(groups, t, p);
+    const out = [];
+    for (let i = 0; i < groups.length; i++) {
+      const entry = finalizeRawGroup(groups, i);
+      if (entry) out.push(entry);
     }
-    // A bow seen only once during a turn may have slipped behind another.
-    // Retain it only if two neighbouring turns before the choice support
-    // its depth and the interpolated x falls within half a bow width.
-    function supported(o, group) {
-      const i = groups.indexOf(group);
-      const left = groups[i - 1], right = groups[i + 1];
-      if (!left || !right || right.t - left.t > 1300) return false;
-      const fraction = (group.t - left.t) / (right.t - left.t);
-      return left.pts.some(a => a.n >= left.n * 0.45 && Math.abs(a.y - o.y) < 20 &&
-        right.pts.some(b => b.n >= right.n * 0.45 && Math.abs(b.y - o.y) < 20 &&
-          Math.abs(b.x - a.x) < 200 && Math.abs(a.x + (b.x - a.x) * fraction - o.x) < 16));
-    }
-    return groups
-      // An isolated flash within the same turn must not become a second
-      // velocity sample. Compare burst midpoints, not the frame indices.
-      .filter((g, i) => g.pts.some(o => o.n > 1) || !groups.some((neighbor, j) =>
-        i !== j && neighbor.n > 1 && Math.abs((neighbor.t + neighbor.end - g.t - g.end) / 2) < 300))
-      .map((g) => ({
-        t: (g.t + g.end) / 2,
-        p: g.pts
-          .filter((o) => (o.n >= g.n * 0.45 || supported(o, g)) && o.s >= 21)
-          .sort((a, b) => b.n - a.n || b.s - a.s)
-          .slice(0, 4)
-          .sort((a, b) => a.x - b.x),
-      }))
-      .filter((g) => g.p.length >= 2);
+    return out;
   }
 
   function permutations(items) {
     return items.length
-      ? items.flatMap((i, k) => permutations(items.filter((j) => j !== i)).map((p) => [i, ...p]))
+      ? items.flatMap((i) => permutations(items.filter((j) => j !== i)).map((p) => [i, ...p]))
       : [[]];
   }
   const orders = permutations([0, 1, 2, 3]);
+  const orders2 = orders.filter((perm) => perm.indexOf(2) <= perm.indexOf(3));
+  const terminalSlots = slots.map((x) => ({ x, y: 166 }));
+  const transCost = new Float64Array(16);
+  const transTrack = new Array(16);
+
+  function initialBeam(begin) {
+    return [{ tracks: slots.map((x) => ({ x, y: 166, t: begin - 450, v: 0, miss: 0 })), cost: 0 }];
+  }
+
+  function advanceBeam(beam, p, t, begin, end, isFirst, terminal) {
+    const activeOrders = p.length === 2 ? orders2 : orders;
+    const edge = terminal ? 0 : Math.min(t - begin, end - t);
+    const yWeight = terminal ? 0 : 1 + 3 * Math.max(0, Math.min(1, (edge - 470) / 350));
+    const next = [];
+    for (let bi = 0; bi < beam.length; bi++) {
+      const path = beam[bi];
+      const tracks = path.tracks;
+      const hasEndpoint = !terminal || (
+        end - tracks[0].t <= 850 && end - tracks[1].t <= 850 &&
+        end - tracks[2].t <= 850 && end - tracks[3].t <= 850
+      );
+      for (let i = 0; i < 4; i++) {
+        const tr = tracks[i];
+        const base = i * 4;
+        for (let j = 0; j < 4; j++) {
+          const o = p[j];
+          // At the edges a sprite can move partially behind a curtain.
+          if (!o) {
+            transCost[base + j] = tr.miss && tr.x > 90 && tr.x < 330 ? 2 : 0;
+            transTrack[base + j] = { ...tr, miss: tr.miss + 1 };
+            continue;
+          }
+          const dt = Math.max(0.05, (t - tr.t) / 1000);
+          const uncertaintyTime = Math.max(0.25, dt);
+          const dx = o.x - tr.x, dy = o.y - tr.y;
+          const v = dx / dt;
+          // A sprite brakes on arrival. Integrate exponentially decaying
+          // velocity over the actual interval to the button transition.
+          const travelTime = terminal ? 0.14 * (1 - Math.exp(-dt / 0.14)) : Math.min(dt, 1.1);
+          const xErr = dx - tr.v * travelTime;
+          // Reversals of meaningful speed are unlikely during an occlusion.
+          const reverse = !terminal && tr.v * v < 0 ? Math.min(Math.abs(tr.v), Math.abs(v)) : 0;
+          const dyMiss = tr.miss && !terminal ? dy / 8 : 0;
+          const revTerm = reverse / 32;
+          const xTerm = xErr / (15 + uncertaintyTime * 43);
+          const yTerm = (yWeight * dy) / 22;
+          const dxTerm = dx / (uncertaintyTime * 260);
+          const cost = dyMiss * dyMiss + revTerm * revTerm + xTerm * xTerm + yTerm * yTerm + dxTerm * dxTerm;
+          // A highlight can occupy the fourth peak while two bows overlap.
+          // Treat an impossible jump as clutter and keep the predicted path.
+          if (!terminal && cost > 12) {
+            transCost[base + j] = 12;
+            transTrack[base + j] = { ...tr, miss: tr.miss + 1 };
+            continue;
+          }
+          // A long disappearance followed by a different position makes
+          // identity unsafe, even if the other three paths are plausible.
+          const blind = tr.blind || (dt > 1.45 && Math.abs(dx) > 60);
+          transCost[base + j] = cost;
+          transTrack[base + j] = { blind, x: o.x, y: o.y, t, v: isFirst ? 0 : 0.8 * v + 0.2 * tr.v, miss: 0 };
+        }
+      }
+      for (let oi = 0; oi < activeOrders.length; oi++) {
+        const perm = activeOrders[oi];
+        const j0 = perm[0], j1 = perm[1], j2 = perm[2], j3 = perm[3];
+        const cost = path.cost + transCost[j0] + transCost[4 + j1] + transCost[8 + j2] + transCost[12 + j3];
+        next.push({
+          tracks: [transTrack[j0], transTrack[4 + j1], transTrack[8 + j2], transTrack[12 + j3]],
+          cost,
+          perm,
+          hasEndpoint,
+        });
+      }
+    }
+    next.sort((a, b) => a.cost - b.cost);
+    if (terminal) return next;
+    // Bound memory while retaining alternatives for each assignment.
+    const seen = new Map();
+    const pruned = [];
+    for (let i = 0; i < next.length; i++) {
+      const path = next[i];
+      const k = path.perm;
+      const cnt = seen.get(k) || 0;
+      if (cnt >= 3) continue;
+      seen.set(k, cnt + 1);
+      pruned.push(path);
+      if (pruned.length >= 48) break;
+    }
+    return pruned;
+  }
+
+  function resolveTerminal(beam, groupsLen, end, target) {
+    const next = advanceBeam(beam, terminalSlots, end, 0, end, false, true);
+    const best = next[0],
+      winner = best.perm[target - 1];
+    const runner = next.find((path) => path.perm[target - 1] !== winner);
+    const margin = runner.cost - best.cost;
+    const residual = best.cost / groupsLen;
+    // Reject both a globally poor fit and a near tie on the target,
+    // even when the most likely permutation itself is unique.
+    // A destination inferred entirely from missing observations is unsafe.
+    const observed = best.hasEndpoint && !best.tracks[target - 1].blind;
+    const reason = !observed ? 'endpoint' : residual > 7 ? 'fit' : margin < 2 ? 'ambiguous' : null;
+    return { slot: reason ? null : winner + 1, margin, residual, reason, turns: groupsLen };
+  }
 
   // Keep competing one-to-one assignments through crossings. Empty observations
   // leave that track at its last known timestamp. Reacquisition uses elapsed
@@ -242,94 +381,101 @@
       end - frames.at(-1).t > 225
     )
       return fail('gap');
-    let beam = [{ tracks: slots.map((x) => ({ x, y: 166, t: begin - 450, v: 0, miss: 0 })), cost: 0 }];
-    for (let gi = 0; gi <= groups.length; gi++) {
-      // The enabled buttons mark the four possible destinations. No data after
-      // the first choice frame is used. Allow a short deceleration at the slots.
-      const terminal = gi === groups.length;
-      const { p, t } = terminal ? { p: slots.map((x) => ({ x, y: 166 })), t: end } : groups[gi];
-      const next = [];
-      for (const path of beam) {
-        const trans = path.tracks.map((tr) =>
-          [0, 1, 2, 3].map((j) => {
-            const o = p[j];
-            // At the edges a sprite can move partially behind a curtain.
-            if (!o)
-              return {
-                cost: tr.miss && tr.x > 90 && tr.x < 330 ? 2 : 0,
-                track: { ...tr, miss: tr.miss + 1 },
-              };
-            const dt = Math.max(0.05, (t - tr.t) / 1000);
-            const uncertaintyTime = Math.max(0.25, dt);
-            const dx = o.x - tr.x,
-              dy = o.y - tr.y;
-            const v = dx / dt;
-            // A sprite brakes on arrival. Integrate exponentially decaying
-            // velocity over the actual interval to the button transition.
-            const travelTime = terminal ? 0.14 * (1 - Math.exp(-dt / 0.14)) : Math.min(dt, 1.1);
-            const xErr = dx - tr.v * travelTime;
-            // Depth diverges on departure, stays fairly level during travel,
-            // and converges again as the four sprites settle.
-            const edge = Math.min(t - begin, end - t);
-            const yWeight = terminal ? 0 : 1 + 3 * Math.max(0, Math.min(1, (edge - 470) / 350));
-            // Reversals of meaningful speed are unlikely during an occlusion.
-            const reverse = !terminal && tr.v * v < 0 ? Math.min(Math.abs(tr.v), Math.abs(v)) : 0;
-            const cost =
-              (tr.miss && !terminal ? (dy / 8) ** 2 : 0) +
-              (reverse / 32) ** 2 +
-              (xErr / (15 + uncertaintyTime * 43)) ** 2 +
-              ((yWeight * dy) / 22) ** 2 +
-              (dx / (uncertaintyTime * 260)) ** 2;
-            // A highlight can occupy the fourth peak while two bows overlap.
-            // Treat an impossible jump as clutter and keep the predicted path.
-            if (!terminal && cost > 12) return { cost: 12, track: { ...tr, miss: tr.miss + 1 } };
-            // A long disappearance followed by a different position makes
-            // identity unsafe, even if the other three paths are plausible.
-            const blind = tr.blind || (dt > 1.45 && Math.abs(dx) > 60);
-            return { cost, track: { blind, x: o.x, y: o.y, t, v: gi === 0 ? 0 : 0.8 * v + 0.2 * tr.v, miss: 0 } };
-          }),
-        );
-        for (const perm of orders) {
-          if (p.length === 2 && perm.indexOf(2) > perm.indexOf(3)) continue;
-          const tracks = perm.map((j, i) => trans[i][j].track);
-          const cost = path.cost + perm.reduce((a, j, i) => a + trans[i][j].cost, 0);
-          next.push({
-            tracks,
-            cost,
-            perm,
-            hasEndpoint: !terminal || path.tracks.every((tr) => end - tr.t <= 850),
-          });
+    let beam = initialBeam(begin);
+    for (let gi = 0; gi < groups.length; gi++) {
+      beam = advanceBeam(beam, groups[gi].p, groups[gi].t, begin, end, gi === 0, false);
+    }
+    return resolveTerminal(beam, groups.length, end, target);
+  }
+
+  // Incremental mix-phase tracker: advances the beam as turns settle during
+  // shuffling so the first choice frame only evaluates the trailing <820ms.
+  class IncrementalTracker {
+    constructor(motionRef) {
+      this.motionRef = motionRef;
+      this.frameCount = 0;
+      this.raw = [];
+      this.finalizedRaw = 0;
+      this.readyTurns = [];
+      this.shiftResolved = false;
+      this.begin = null;
+      this.beam = null;
+      this.beamIndex = 0;
+    }
+
+    push(t, p) {
+      this.frameCount++;
+      pushRawBurst(this.raw, t, p);
+      // Finalize raw groups whose neighbours and 300ms flash window are closed.
+      while (this.finalizedRaw < this.raw.length - 1) {
+        const i = this.finalizedRaw;
+        const g = this.raw[i];
+        const next = this.raw[i + 1];
+        const nextClosed = i + 2 < this.raw.length || t - next.end > 150 || t - next.t > 300;
+        const gMid = (g.t + g.end) / 2;
+        if (!nextClosed || t - gMid < 300) break;
+        const entry = finalizeRawGroup(this.raw, i);
+        if (entry) this.readyTurns.push(entry);
+        this.finalizedRaw++;
+      }
+      if (!this.shiftResolved && this.readyTurns.length >= 2) {
+        if (this.readyTurns[1].t - this.readyTurns[0].t > 1200) this.readyTurns.shift();
+        this.shiftResolved = true;
+        this.begin = this.readyTurns[0].t;
+        this.beam = initialBeam(this.begin);
+      }
+      // Once t - turn.t >= 820, yWeight is independent of the future choice timestamp.
+      if (this.shiftResolved && this.beam) {
+        while (this.beamIndex < this.readyTurns.length && t - this.readyTurns[this.beamIndex].t >= 820) {
+          const turn = this.readyTurns[this.beamIndex];
+          this.beam = advanceBeam(this.beam, turn.p, turn.t, this.begin, Infinity, this.beamIndex === 0, false);
+          this.beamIndex++;
         }
       }
-      next.sort((a, b) => a.cost - b.cost);
-      if (terminal) {
-        const best = next[0],
-          winner = best.perm[target - 1];
-        const runner = next.find((path) => path.perm[target - 1] !== winner);
-        const margin = runner.cost - best.cost;
-        const residual = best.cost / groups.length;
-        // Reject both a globally poor fit and a near tie on the target,
-        // even when the most likely permutation itself is unique.
-        // A destination inferred entirely from missing observations is unsafe.
-        const observed = best.hasEndpoint && !best.tracks[target - 1].blind;
-        const reason = !observed ? 'endpoint' : residual > 7 ? 'fit' : margin < 2 ? 'ambiguous' : null;
-        return { slot: reason ? null : winner + 1, margin, residual, reason, turns: groups.length };
+    }
+
+    decide(frames, end, target) {
+      const fail = (reason) => ({ slot: null, reason });
+      if (!target) return fail('identity');
+      // Build full turn list reusing already-finalized prefix.
+      const groups = this.readyTurns.slice();
+      for (let i = this.finalizedRaw; i < this.raw.length; i++) {
+        const entry = finalizeRawGroup(this.raw, i);
+        if (entry) groups.push(entry);
       }
-      // Bound memory while retaining alternatives for each assignment.
-      const seen = new Map();
-      beam = [];
-      for (const path of next) {
-        const k = path.perm;
-        if ((seen.get(k) || 0) >= 3) continue;
-        seen.set(k, (seen.get(k) || 0) + 1);
-        beam.push(path);
-        if (beam.length >= 48) break;
+      let beam = this.beam;
+      let startIdx = this.beamIndex;
+      if (!this.shiftResolved) {
+        if (groups.length > 1 && groups[1].t - groups[0].t > 1200) groups.shift();
+        beam = null;
+        startIdx = 0;
       }
+      if (groups.length < 5 || groups.length > 18 || end - groups[0].t < 1600 || end - groups.at(-1).t > 650)
+        return fail('coverage');
+      const begin = groups[0].t;
+      if (
+        groups.some((g, i) => i && g.t - groups[i - 1].t > 1100) ||
+        frames.some((f, i) => i && f.t >= begin && f.t - frames[i - 1].t > 225) ||
+        end - frames.at(-1).t > 225
+      )
+        return fail('gap');
+      if (!beam) {
+        beam = initialBeam(begin);
+        startIdx = 0;
+      }
+      for (let gi = startIdx; gi < groups.length; gi++) {
+        beam = advanceBeam(beam, groups[gi].p, groups[gi].t, begin, end, gi === 0, false);
+      }
+      return resolveTerminal(beam, groups.length, end, target);
     }
   }
 
   class Session {
-    constructor(send) { this.send=send; this.window=0; this.motion=[]; this.faces=[]; }
+    constructor(send) { this.send=send; this.window=0; this.motion=[]; this.faces=[]; this._tracker=null; }
+    resetMotion() {
+      this.motion=[];
+      this._tracker=null;
+    }
     finish(time) {
       if(this.revealAt!=null && !this.finalSent) {
         this.finalSent=true;
@@ -341,8 +487,19 @@
       // A cone can darken enough to fail the stage test during a crossing.
       // Retain only the peaks, never the image or any chosen answer.
       if((stage==='mix' || (!stage && this.stage==='mix')) && this.target) {
-        this.motion.push({t:time,p:bowPeaks(frame)});
-        if(this.motion.length>240) this.motion.shift();
+        const peaks=bowPeaks(frame);
+        this.motion.push({t:time,p:peaks});
+        if(this.motion.length>240) {
+          this.motion.shift();
+          this._tracker=null;
+        } else {
+          if(!this._tracker || this._tracker.motionRef!==this.motion || this._tracker.frameCount!==this.motion.length-1) {
+            this._tracker=new IncrementalTracker(this.motion);
+            for(let i=0;i<this.motion.length;i++) this._tracker.push(this.motion[i].t,this.motion[i].p);
+          } else {
+            this._tracker.push(time,peaks);
+          }
+        }
       }
       if(!stage) {
         if(time-this.last>3500) this.finish(time);
@@ -360,7 +517,7 @@
         if(stage==='final' && this.finalSlot) this.slot=this.finalSlot;
         if(stage==='intro' && this.target) this.slot=this.target;
         if(stage==='intro' && this.slot) this.target=this.slot;
-        this.motion=[];
+        this.resetMotion();
       } else if(stage==='mix') {
         this.slot=null;
       }
@@ -372,9 +529,13 @@
       if(stage==='choice') {
         if(!this.inChoice) {
           this.inChoice=true;
-          this.decision=trajectory(this.motion,time,this.target);
+          if(this._tracker && this._tracker.motionRef===this.motion && this._tracker.frameCount===this.motion.length) {
+            this.decision=this._tracker.decide(this.motion,time,this.target);
+          } else {
+            this.decision=trajectory(this.motion,time,this.target);
+          }
           this.slot=this.target=this.decision.slot;
-          this.motion=[];
+          this.resetMotion();
           this.send('choice',this.slot,++this.window,time);
         }
       }
@@ -404,16 +565,78 @@
   }
 
   const status=document.getElementById('violetta-status');
-  let canvas,ctx,session,sessionId=null,sessionSeq=0,box,misses=0,lastFrame=-Infinity;
+  let canvas,ctx,session,sessionId=null,sessionSeq=0,box,misses=0,lastFrame=-Infinity,lastPresented=null,lastRvfcAt=-Infinity;
+  let bgWorker=null,bgWorkerUrl=null,trackedVideo=null;
+
+  function stopBackgroundTicker() {
+    if(bgWorker) {
+      try { bgWorker.terminate(); } catch {}
+      bgWorker=null;
+    }
+    if(bgWorkerUrl) {
+      try { URL.revokeObjectURL(bgWorkerUrl); } catch {}
+      bgWorkerUrl=null;
+    }
+  }
+
+  // While a Violetta session is active in a hidden/background tab, Chrome
+  // pauses requestVideoFrameCallback and throttles setInterval to 1000ms.
+  // A dedicated worker timer keeps sampling the live video at ~15fps only
+  // for the short duration of the active minigame, and stops immediately after.
+  function ensureBackgroundTicker(video) {
+    trackedVideo=video;
+    if(bgWorker || !session || !box) return;
+    if(typeof Worker!=='function' || typeof Blob!=='function' || typeof URL?.createObjectURL!=='function') return;
+    if(!document.hidden && performance.now()-lastRvfcAt<250) return;
+    try {
+      bgWorkerUrl=URL.createObjectURL(new Blob(
+        ['setInterval(()=>postMessage(0),66);'],
+        {type:'application/javascript'}
+      ));
+      bgWorker=new Worker(bgWorkerUrl);
+      bgWorker.onmessage=()=>{
+        if(!session || !box || !trackedVideo) { stopBackgroundTicker(); return; }
+        const now=performance.now();
+        if(!document.hidden && now-lastRvfcAt<200) { stopBackgroundTicker(); return; }
+        frame(trackedVideo,now,{source:'worker'});
+      };
+    } catch {
+      stopBackgroundTicker();
+    }
+  }
+
   function stop() {
-    session=box=sessionId=null;
+    stopBackgroundTicker();
+    session=box=sessionId=trackedVideo=null;
     misses=0;
     lastFrame=-Infinity;
+    lastPresented=null;
+    lastRvfcAt=-Infinity;
     status.hidden=true;
   }
-  function frame(video,time=performance.now()) {
-    if(!box || time-lastFrame<42 || !video.videoWidth || video.readyState<2) return;
-    lastFrame=time;
+
+  function isActive() {
+    return Boolean(session && !session.finalSent);
+  }
+  function needsLocate() {
+    return Boolean(session && !box && !session.finalSent);
+  }
+
+  function frame(video,time=performance.now(),meta=null) {
+    if(!box || !video.videoWidth || video.readyState<2) return;
+    const isRvfc=meta?.source==='rvfc';
+    if(isRvfc) {
+      lastRvfcAt=time;
+      if(bgWorker && !document.hidden) stopBackgroundTicker();
+    }
+    const presented=meta?.presentedFrames;
+    if(presented!=null && presented===lastPresented) return;
+    const dt=time-lastFrame;
+    const inMix=session?.stage==='mix';
+    // Never drop a fresh frame during mix before checking whether the choice
+    // buttons just opened; only throttle repeated non-choice frames.
+    if(dt<30 && !inMix) return;
+    if(dt<30 && inMix && !isRvfc) return;
     if(!ctx) {
       canvas=document.createElement('canvas');
       canvas.width=420;
@@ -423,18 +646,25 @@
     }
     const w=video.videoWidth,h=video.videoHeight;
     ctx.drawImage(video,box.x*w,box.y*h,box.w*w,box.h*h,0,0,420,300);
-    const res=session.step(ctx.getImageData(0,0,420,300),time);
+    const img=ctx.getImageData(0,0,420,300);
+    if(dt<30 && inMix && phase(img,true)!=='choice') return;
+    lastFrame=time;
+    if(presented!=null) lastPresented=presented;
+    const res=session.step(img,time);
     if(!res) {
-      if(++misses>=5) { box=null; misses=0; }
+      if(++misses>=5) { box=null; misses=0; stopBackgroundTicker(); }
       if(time-session.last>250) status.hidden=true;
       return;
     }
     misses=0;
+    if(session.finalSent) stopBackgroundTicker();
+    else if(document.hidden) ensureBackgroundTicker(video);
     const label={intro:'처음',choice:'선택',final:'공개',mix:'추적 중'}[res.stage];
     const text='화장한 비올레타 · '+label+' · '+(res.slot ? res.slot+'번' : '판단 어려움');
     if(status.textContent!==text) status.textContent=text;
     status.hidden=false;
   }
+
   function scan(preview,video,active) {
     const time=performance.now();
     if(session && time-session.last>3500) {
@@ -471,7 +701,13 @@
       }
       session.last ??= time;
     }
-    frame(video,time);
+    // When requestVideoFrameCallback is actively delivering frames in the
+    // foreground, avoid clobbering lastFrame with a stale scan poll.
+    if(!document.hidden && time-lastRvfcAt<200 && lastPresented!=null) return;
+    frame(video,time,{source:'scan'});
+    if(session && box && !session.finalSent && (document.hidden || time-lastRvfcAt>=250)) {
+      ensureBackgroundTicker(video);
+    }
   }
-  window.violetta={scan,frame,stop,slotPoint};
+  window.violetta={scan,frame,stop,slotPoint,isActive,needsLocate};
 })();

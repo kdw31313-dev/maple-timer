@@ -561,3 +561,97 @@ test('getUpdates 409 충돌 시 무한 1초 폭주 대신 15초 백오프한다'
   assert.equal(updateCalls, 2);
   conflict.stop();
 });
+
+test('비올레타 선택 알림은 1초 반복 알람·getUpdates 롱폴링·백그라운드 타이머 스로틀 중에도 같은 틱에서 즉시 sendMessage를 호출한다', async t => {
+  const sendTimestamps = [];
+  let getUpdatesStarted = 0;
+  let resolveFirstChoice;
+  const h = makeHarness(t, {
+    fetchImpl: ({ method, body }) => {
+      if (method === 'getChat') return okJson({ ok: true, result: { id: 12345, type: 'private' } });
+      if (method === 'getUpdates') {
+        getUpdatesStarted++;
+        // Long-poll remains pending and must never block sendMessage
+        return new Promise(() => {});
+      }
+      if (method === 'sendMessage') {
+        const text = body.get('text');
+        sendTimestamps.push({ text, at: Date.now() });
+        if (text.includes('선택 1')) {
+          // Simulate slow network response on choice 1
+          return new Promise(resolve => {
+            resolveFirstChoice = () => resolve(okJson({ ok: true, result: { chat: { id: 12345 }, message_id: 91 } }));
+          });
+        }
+      }
+      return okJson({ ok: true, result: { chat: { id: 12345 }, message_id: 92 } });
+    },
+  });
+
+  // Simulate Chrome background tab clamping every setTimeout to >= 1000ms
+  const rawSetTimeout = h.context.setTimeout;
+  let setTimeoutCallsDuringSend = 0;
+  h.context.setTimeout = (fn, ms, ...args) => {
+    setTimeoutCallsDuringSend++;
+    return rawSetTimeout(fn, Math.max(1000, Number(ms) || 0), ...args);
+  };
+
+  h.start('비올레타 감지');
+  // Because setTimeout is clamped to >= 1000ms, advance 1000ms so getUpdates long-poll starts and stays pending.
+  t.mock.timers.tick(1000);
+  await flush();
+  assert.equal(getUpdatesStarted, 1);
+
+  t.mock.timers.tick(250);
+  const beforeCalls = setTimeoutCallsDuringSend;
+  const tChoice1 = Date.now();
+  const prevSendCount = sendTimestamps.length;
+  // Synchronous check: fetch(sendMessage) must be invoked in the EXACT same tick,
+  // before timers advance and without scheduling any setTimeout.
+  h.window.violetta.send('🎯 화장한 비올레타: 선택 1 · 지금 4번');
+  assert.equal(setTimeoutCallsDuringSend, beforeCalls, '즉시 발송 경로는 setTimeout에 의존하면 안 됩니다.');
+  assert.equal(sendTimestamps.length, prevSendCount + 1);
+  assert.equal(sendTimestamps.at(-1).text, '🎯 화장한 비올레타: 선택 1 · 지금 4번');
+  assert.equal(sendTimestamps.at(-1).at, tChoice1);
+
+  // Duplicate event for the same choice window must be ignored (sent once only).
+  h.window.violetta.send('🎯 화장한 비올레타: 선택 1 · 지금 4번');
+  assert.equal(sendTimestamps.length, prevSendCount + 1);
+
+  // Even while choice 1 HTTP response is still pending, choice 2 must fire immediately in the same tick.
+  t.mock.timers.tick(50);
+  const tChoice2 = Date.now();
+  h.window.violetta.send('🎯 화장한 비올레타: 선택 2 · 지금 2번');
+  assert.equal(sendTimestamps.length, prevSendCount + 2);
+  assert.equal(sendTimestamps.at(-1).text, '🎯 화장한 비올레타: 선택 2 · 지금 2번');
+  assert.equal(sendTimestamps.at(-1).at, tChoice2);
+
+  resolveFirstChoice();
+  await flush();
+  h.stop();
+});
+
+test('중계 모드에서 개인 대화가 한 번 확인된 뒤 비올레타 우선 알림은 추가 getChat 없이 즉시 전송한다', async t => {
+  const methods = [];
+  const h = makeHarness(t, {
+    savedConfig: { enabled: true, relayUrl: 'https://maple-test.workers.dev/telegram', relayKey: 'A'.repeat(43) },
+    fetchImpl: ({ body }) => {
+      let method = 'unknown';
+      if (typeof body === 'string') method = JSON.parse(body).method;
+      else if (body?.get) method = body.get('method') || 'sendPhoto';
+      methods.push(method);
+      if (method === 'getChat') return okJson({ ok: true, result: { type: 'private' } });
+      return okJson({ ok: true, result: { message_id: methods.length } });
+    },
+  });
+  h.start('비올레타 감지');
+  await flush();
+  // Initial popup sendDetectionPhoto already verified getChat -> private
+  methods.length = 0;
+
+  h.window.violetta.send('🎯 화장한 비올레타: 선택 1 · 지금 4번');
+  // Synchronously dispatched sendMessage with zero extra getChat round-trip!
+  assert.deepEqual(methods, ['sendMessage']);
+  await flush();
+  h.stop();
+});
